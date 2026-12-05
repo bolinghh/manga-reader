@@ -10,12 +10,13 @@ import TranslationLayer from '../TranslationLayer.vue'
 import type { TranslationActivation, TranslationLayerState, TranslationRect, TranslationSelection } from '../../types/translation'
 import { frameFromBlob, throwIfAborted } from '../../utils/translationImage'
 
-const props = defineProps<{ comic: Comic; files: ReaderFile[]; initialPage?: number | null; translation?: TranslationLayerState }>()
+const props = defineProps<{ comic: Comic; files: ReaderFile[]; initialPage?: number | null; translation?: TranslationLayerState; loupeActive?: boolean }>()
 const emit = defineEmits<{
   (e: 'progress', p: { position: number; total: number }): void
   (e: 'ui-state', state: ReaderUiState): void
   (e: 'translation-select', value: TranslationActivation): void
   (e: 'translation-region', value: TranslationSelection): void
+  (e: 'translation-typeset-move', value: { pageIndex: number; blockId: string; layoutRect: TranslationRect }): void
 }>()
 
 // 按需创建/回收 blob URL: 不一次性为所有图片 createObjectURL, 只在使用范围内持有,
@@ -846,6 +847,33 @@ watch([winLo, winHi], () => {
     if (Math.abs(k - currentIndex.value) > 1) revokeSharp(k)
   })
 })
+const loupe = ref<{ src: string; left: number; top: number; bgW: number; bgH: number; bgX: number; bgY: number } | null>(null)
+const LOUPE_SIZE = 220
+
+function updateLoupe(event: PointerEvent) {
+  if (!props.loupeActive) { loupe.value = null; return }
+  const target = document.elementFromPoint(event.clientX, event.clientY)
+  const img = target instanceof HTMLImageElement ? target : null
+  if (!img || !img.complete || !img.naturalWidth || !img.currentSrc) { loupe.value = null; return }
+  const rect = img.getBoundingClientRect()
+  if (!rect.width || !rect.height) { loupe.value = null; return }
+  const zoom = settings.loupeZoom || 2.2
+  const relX = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
+  const relY = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height))
+  const bgW = rect.width * zoom
+  const bgH = rect.height * zoom
+  const bgX = LOUPE_SIZE / 2 - relX * bgW
+  const bgY = LOUPE_SIZE / 2 - relY * bgH
+  const vw = window.innerWidth || 1200
+  const vh = window.innerHeight || 800
+  const left = Math.min(vw - LOUPE_SIZE - 12, Math.max(12, event.clientX - LOUPE_SIZE / 2))
+  const top = Math.min(vh - LOUPE_SIZE - 12, Math.max(12, event.clientY - LOUPE_SIZE / 2))
+  loupe.value = { src: img.currentSrc, left, top, bgW, bgH, bgX, bgY }
+}
+
+function clearLoupe() { loupe.value = null }
+watch(() => props.loupeActive, (active) => { if (!active) loupe.value = null })
+
 async function capturePage(pageIndex: number, signal: AbortSignal, region?: TranslationRect) {
   throwIfAborted(signal)
   const url = await ensurePageUrl(pageIndex)
@@ -865,6 +893,8 @@ defineExpose({ next, prev, goTo, zoom, toggleReadMode, setMode, setDir, cycleFit
 <template>
   <div
     class="relative h-full w-full overflow-hidden bg-[color:var(--stage)]"
+    @pointermove="updateLoupe"
+    @pointerleave="clearLoupe"
     @touchstart.passive="onTouchStart"
     @touchmove="onTouchMove"
     @touchend.passive="onTouchEnd"
@@ -920,7 +950,7 @@ defineExpose({ next, prev, goTo, zoom, toggleReadMode, setMode, setDir, cycleFit
             draggable="false"
             alt=""
           />
-          <TranslationLayer v-if="slot === activeBuffer && !pageLoading && visibleIdx.includes(page.index)" :page-index="page.index" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" />
+          <TranslationLayer v-if="slot === activeBuffer && !pageLoading && visibleIdx.includes(page.index)" :page-index="page.index" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" @typeset-move="emit('translation-typeset-move', $event)" />
         </div>
       </div>
       </div>
@@ -984,12 +1014,27 @@ defineExpose({ next, prev, goTo, zoom, toggleReadMode, setMode, setDir, cycleFit
             draggable="false"
             alt=""
           />
-          <TranslationLayer v-if="loadedPages.has(i)" :page-index="i" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" />
+          <TranslationLayer v-if="loadedPages.has(i)" :page-index="i" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" @typeset-move="emit('translation-typeset-move', $event)" />
           </div>
         </div>
         <div aria-hidden="true" class="shrink-0" :style="{ height: `${bottomSpacerHeight}px` }" />
       </div>
     </div>
 
+    <div
+      v-if="loupeActive && loupe"
+      aria-hidden="true"
+      class="reader-loupe pointer-events-none fixed z-30 rounded-full border-2 border-white/75 shadow-2xl"
+      :style="{
+        width: `${LOUPE_SIZE}px`,
+        height: `${LOUPE_SIZE}px`,
+        left: `${loupe.left}px`,
+        top: `${loupe.top}px`,
+        backgroundImage: `url(&quot;${loupe.src}&quot;)`,
+        backgroundRepeat: 'no-repeat',
+        backgroundSize: `${loupe.bgW}px ${loupe.bgH}px`,
+        backgroundPosition: `${loupe.bgX}px ${loupe.bgY}px`,
+      }"
+    />
   </div>
 </template>

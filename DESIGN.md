@@ -1,5 +1,5 @@
 ---
-name: MangaReader
+name: Manga Reader
 description: "以封面为中心的 macOS 风格本地漫画书库"
 colors:
   canvas-light: "#eeede9"
@@ -79,13 +79,13 @@ components:
   confirmation-dark: {"backgroundColor":"{colors.surface-1-dark}","textColor":"{colors.text-primary-dark}","rounded":"{rounded.lg}","padding":"24px","width":"400px"}
 ---
 
-# Design System: MangaReader
+# Design System: Manga Reader
 
 ## Overview
 
 **Creative North Star: "macOS 本地书库"**
 
-以 macOS Books / Finder 的本地书库为参照，MangaReader 使用石墨灰、暖灰与少量哑光香槟色。中文内容、系统字体与安静的控件共同服务于找书和继续阅读；漫画封面承担主要视觉表现。
+以 macOS Books / Finder 的本地书库为参照，Manga Reader 使用石墨灰、暖灰与少量哑光香槟色。中文内容、系统字体与安静的控件共同服务于找书和继续阅读；漫画封面承担主要视觉表现。
 
 界面保持桌面优先的工具密度，用中性色面、细边线与柔和阴影组织层次。这里记录的是已实现的 Vue 前端；Tauri 原生窗口栏保持原样。阅读器沿用既有布局，只共享配色与基础控件语言。
 

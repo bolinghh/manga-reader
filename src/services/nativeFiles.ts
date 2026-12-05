@@ -11,7 +11,7 @@ export async function pickNativeFiles(): Promise<string[]> {
   const selected = await open({
     multiple: true,
     directory: false,
-    filters: [{ name: '漫画', extensions: ['pdf', 'cbz', 'zip', 'cbr', 'rar'] }],
+    filters: [{ name: '漫画', extensions: ['pdf', 'cbz', 'zip', 'cbr', 'rar', 'cb7', '7z'] }],
   })
   if (!selected) return []
   return Array.isArray(selected) ? selected : [selected]
@@ -72,7 +72,7 @@ export async function scanNativeDirectory(rootPath: string): Promise<NativeBookC
       candidates.push({
         rootPath,
         sourcePath: path,
-        title: name.replace(/\.(pdf|cbz|zip|cbr|rar)$/i, ''),
+        title: name.replace(/\.(pdf|cbz|zip|cbr|rar|cb7|7z)$/i, ''),
         kind: /\.pdf$/i.test(name) ? 'pdf' : 'archive',
         paths: [path],
         size: info.size,

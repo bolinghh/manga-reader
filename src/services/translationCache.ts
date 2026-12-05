@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import type { TranslationConfig, TranslationRecord, RecognitionRecord, TypesettingEdit } from '../types/translation'
+import type { TranslationConfig, TranslationRecord, RecognitionRecord, TypesettingEdit, GlossaryEntry, GlossaryRecord } from '../types/translation'
 import type { Comic } from '../types'
 
 interface BookLanguages { comicId: string; sourceLanguage: string; targetLanguage: string }
@@ -14,12 +14,14 @@ class TranslationDB extends Dexie {
   retention!: Table<Retention, string>
   preferences!: Table<CachePreferences, string>
   typesetting!: Table<TypesettingEdit, string>
+  glossaries!: Table<GlossaryRecord, string>
   constructor() {
     super('mangareader-translations')
     this.version(1).stores({ pages: 'key, comicId, updatedAt', languages: 'comicId' })
     this.version(2).stores({ recognitions: 'key, comicId, updatedAt' })
     this.version(3).stores({ retention: 'comicId, keep', preferences: 'id' })
     this.version(4).stores({ typesetting: 'key, comicId, recordKey' })
+    this.version(5).stores({ glossaries: 'scopeKey' })
   }
 }
 export const translationDB = new TranslationDB()
@@ -27,6 +29,95 @@ export const translationCacheEvents = new EventTarget()
 export function getTypesettingEdits(recordKey: string) { return translationDB.typesetting.where('recordKey').equals(recordKey).toArray() }
 export function saveTypesettingEdit(edit: TypesettingEdit) { return translationDB.typesetting.put(JSON.parse(JSON.stringify(edit))) }
 export function resetTypesettingEdit(key: string) { return translationDB.typesetting.delete(key) }
+
+export function comicSeriesName(comic: Pick<Comic, 'title' | 'series'>): string {
+  const raw = comic.series || comic.title.replace(/[\s\-_#·]*(?:第\s*|No\.?\s*|no\.?\s*)?\d+[\s]*[话卷期集回章节册]?$/i, '').trim()
+  return raw || comic.title
+}
+
+export function glossaryScopeKeys(comic: Pick<Comic, 'id' | 'title' | 'series'>) {
+  const series = comicSeriesName(comic).toLowerCase()
+  return {
+    global: 'global',
+    series: `series:${series}`,
+    book: `book:${comic.id}`,
+    seriesLabel: comicSeriesName(comic),
+  }
+}
+
+export function getGlossary(scopeKey: string) {
+  return translationDB.glossaries.get(scopeKey)
+}
+
+export async function saveGlossary(record: GlossaryRecord) {
+  const clean: GlossaryRecord = {
+    scopeKey: record.scopeKey,
+    label: record.label,
+    entries: record.entries
+      .map(item => ({ source: item.source.trim(), target: item.target.trim(), ...(item.note?.trim() ? { note: item.note.trim() } : {}) }))
+      .filter(item => item.source && item.target),
+    updatedAt: Date.now(),
+  }
+  await translationDB.glossaries.put(clean)
+  translationCacheEvents.dispatchEvent(new Event('glossary'))
+  return clean
+}
+
+export async function deleteGlossary(scopeKey: string) {
+  await translationDB.glossaries.delete(scopeKey)
+  translationCacheEvents.dispatchEvent(new Event('glossary'))
+}
+
+export async function getEffectiveGlossary(comic: Pick<Comic, 'id' | 'title' | 'series'>): Promise<GlossaryEntry[]> {
+  const keys = glossaryScopeKeys(comic)
+  const [globalRec, seriesRec, bookRec] = await Promise.all([
+    translationDB.glossaries.get(keys.global),
+    translationDB.glossaries.get(keys.series),
+    translationDB.glossaries.get(keys.book),
+  ])
+  const merged = new Map<string, GlossaryEntry>()
+  for (const record of [globalRec, seriesRec, bookRec]) {
+    for (const entry of record?.entries || []) {
+      const source = entry.source.trim()
+      const target = entry.target.trim()
+      if (source && target) merged.set(source, { source, target, ...(entry.note ? { note: entry.note } : {}) })
+    }
+  }
+  return [...merged.values()]
+}
+
+export function glossaryFingerprint(entries: GlossaryEntry[]): string {
+  if (!entries.length) return ''
+  const input = entries
+    .map(entry => `${entry.source}\0${entry.target}`)
+    .sort()
+    .join('\n')
+  let hash = 2166136261
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `g_${(hash >>> 0).toString(36)}`
+}
+
+export function parseGlossaryText(text: string): GlossaryEntry[] {
+  const out = new Map<string, GlossaryEntry>()
+  for (const rawLine of text.replace(/\r/g, '').split('\n')) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue
+    let parts: string[] = []
+    if (line.includes('\t')) parts = line.split('\t')
+    else if (line.includes('->')) parts = line.split('->')
+    else if (line.includes('=>')) parts = line.split('=>')
+    else if (line.includes('=')) parts = line.split('=')
+    if (parts.length < 2) continue
+    const source = parts[0]!.trim()
+    const target = parts[1]!.trim()
+    const note = parts.slice(2).join(' ').trim()
+    if (source && target) out.set(source, { source, target, ...(note ? { note } : {}) })
+  }
+  return [...out.values()]
+}
 export async function getTranslationCacheLimits(): Promise<TranslationCacheLimits> {
   const value = await translationDB.preferences.get('limits')
   return value ? { translations: value.translations, recognitions: value.recognitions } : { ...DEFAULT_TRANSLATION_CACHE_LIMITS }
@@ -73,8 +164,113 @@ export async function exportBookTranslations(comicId: string, title: string) {
       translationDB.typesetting.where('comicId').equals(comicId).toArray(),
     ])
     const order = (a: { pageIndex: number; updatedAt: number }, b: { pageIndex: number; updatedAt: number }) => a.pageIndex - b.pageIndex || a.updatedAt - b.updatedAt
-    return { schemaVersion: 1, app: 'MangaReader', exportedAt: new Date().toISOString(), comicId, title, pages: pages.sort(order), recognitions: recognitions.sort(order), typesetting }
+    return { schemaVersion: 1, app: 'Manga Reader', exportedAt: new Date().toISOString(), comicId, title, pages: pages.sort(order), recognitions: recognitions.sort(order), typesetting }
   })
+}
+
+function remapCacheKey(rawKey: string, comic: Comic, pageIndex: number, isRecognition: boolean): string {
+  try {
+    const parsed = JSON.parse(rawKey)
+    if (!Array.isArray(parsed) || parsed.length < 4) return rawKey
+    if (isRecognition && parsed[0] === 'ocr-v5') {
+      parsed[1] = comic.id
+      parsed[2] = pageIndex
+      parsed[3] = pageFingerprint(comic, pageIndex)
+      return JSON.stringify(parsed)
+    }
+    if (!isRecognition && parsed[0] === 'v3-local-rapidocr-paragraphs') {
+      parsed[1] = comic.id
+      parsed[2] = pageIndex
+      parsed[3] = 'source:' + pageFingerprint(comic, pageIndex)
+      return JSON.stringify(parsed)
+    }
+  } catch {
+    /* keep original key when custom */
+  }
+  return rawKey
+}
+
+export async function importBookTranslations(
+  comic: Comic,
+  input: unknown,
+  mode: 'merge' | 'replace' = 'merge',
+): Promise<{ pages: number; recognitions: number; typesetting: number }> {
+  const data = input as {
+    schemaVersion?: unknown
+    app?: unknown
+    pages?: unknown
+    recognitions?: unknown
+    typesetting?: unknown
+  }
+  if (!data || data.schemaVersion !== 1 || (data.app !== 'Manga Reader' && data.app !== 'MangaReader')) {
+    throw new Error('译文备份格式无效或版本不受支持。')
+  }
+  const rawPages = Array.isArray(data.pages) ? data.pages : []
+  const rawRecognitions = Array.isArray(data.recognitions) ? data.recognitions : []
+  const rawTypesetting = Array.isArray(data.typesetting) ? data.typesetting : []
+  if (rawPages.length + rawRecognitions.length + rawTypesetting.length > 20_000) {
+    throw new Error('导入的译文记录过多，请拆分后导入。')
+  }
+  if (!rawPages.length && !rawRecognitions.length && !rawTypesetting.length) {
+    throw new Error('文件中没有可导入的译文或识别记录。')
+  }
+
+  const pageKeyMap = new Map<string, string>()
+  const recognitionKeyMap = new Map<string, string>()
+
+  const recognitions: RecognitionRecord[] = []
+  for (const item of rawRecognitions) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as RecognitionRecord
+    if (typeof rec.key !== 'string' || !Number.isInteger(rec.pageIndex) || rec.pageIndex < 0 || !Array.isArray(rec.blocks)) continue
+    const nextKey = remapCacheKey(rec.key, comic, rec.pageIndex, true)
+    recognitionKeyMap.set(rec.key, nextKey)
+    recognitions.push(JSON.parse(JSON.stringify({ ...rec, key: nextKey, comicId: comic.id })))
+  }
+
+  const pages: TranslationRecord[] = []
+  for (const item of rawPages) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as TranslationRecord
+    if (typeof rec.key !== 'string' || !Number.isInteger(rec.pageIndex) || rec.pageIndex < 0 || !Array.isArray(rec.blocks)) continue
+    const nextKey = remapCacheKey(rec.key, comic, rec.pageIndex, false)
+    pageKeyMap.set(rec.key, nextKey)
+    const nextRecKey = rec.recognitionKey
+      ? (recognitionKeyMap.get(rec.recognitionKey) || remapCacheKey(rec.recognitionKey, comic, rec.pageIndex, true))
+      : undefined
+    pages.push(JSON.parse(JSON.stringify({ ...rec, key: nextKey, comicId: comic.id, ...(nextRecKey ? { recognitionKey: nextRecKey } : {}) })))
+  }
+
+  const typesetting: TypesettingEdit[] = []
+  for (const item of rawTypesetting) {
+    if (!item || typeof item !== 'object') continue
+    const edit = item as TypesettingEdit
+    if (typeof edit.recordKey !== 'string' || typeof edit.blockId !== 'string' || !Number.isInteger(edit.pageIndex)) continue
+    const nextRecordKey = pageKeyMap.get(edit.recordKey) || remapCacheKey(edit.recordKey, comic, edit.pageIndex, false)
+    const nextKey = JSON.stringify([nextRecordKey, edit.blockId])
+    typesetting.push(JSON.parse(JSON.stringify({ ...edit, key: nextKey, comicId: comic.id, recordKey: nextRecordKey })))
+  }
+
+  await translationDB.transaction(
+    'rw',
+    translationDB.pages,
+    translationDB.recognitions,
+    translationDB.typesetting,
+    translationDB.retention,
+    async () => {
+      if (mode === 'replace') {
+        await translationDB.pages.where('comicId').equals(comic.id).delete()
+        await translationDB.recognitions.where('comicId').equals(comic.id).delete()
+        await translationDB.typesetting.where('comicId').equals(comic.id).delete()
+      }
+      if (recognitions.length) await translationDB.recognitions.bulkPut(recognitions)
+      if (pages.length) await translationDB.pages.bulkPut(pages)
+      if (typesetting.length) await translationDB.typesetting.bulkPut(typesetting)
+      await translationDB.retention.put({ comicId: comic.id, keep: 1 })
+    },
+  )
+  translationCacheEvents.dispatchEvent(new Event('retention'))
+  return { pages: pages.length, recognitions: recognitions.length, typesetting: typesetting.length }
 }
 export function pageFingerprint(comic: Comic, pageIndex: number) {
   return JSON.stringify(['page-v1', comic.contentSignature || comic.source.signature || comic.sourceKey || comic.id, comic.format, pageIndex, !!comic.autoCrop])
@@ -97,9 +293,9 @@ export async function saveRecognitionCache(record: RecognitionRecord) {
   })
 }
 
-export function translationCacheKey(comicId: string, pageIndex: number, imageHash: string, config: TranslationConfig) {
+export function translationCacheKey(comicId: string, pageIndex: number, imageHash: string, config: TranslationConfig, glossaryHash = '') {
   // Credentials never enter cache keys, persisted records, or metadata backups.
-  return JSON.stringify(['v3-local-rapidocr-paragraphs', comicId, pageIndex, imageHash, config.provider, config.ocrEndpoint.trim().replace(/\/+$/, ''), config.endpoint.trim().replace(/\/+$/, ''), config.model.trim(), config.region || '', config.sourceLanguage, config.targetLanguage, config.readingDirection])
+  return JSON.stringify(['v3-local-rapidocr-paragraphs', comicId, pageIndex, imageHash, config.provider, config.ocrEndpoint.trim().replace(/\/+$/, ''), config.endpoint.trim().replace(/\/+$/, ''), config.model.trim(), config.region || '', config.sourceLanguage, config.targetLanguage, config.readingDirection, ...(glossaryHash ? [glossaryHash] : [])])
 }
 export function getTranslationCache(key: string) { return translationDB.pages.get(key) }
 export async function saveTranslationCache(record: TranslationRecord) {

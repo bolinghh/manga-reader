@@ -1,4 +1,4 @@
-import type { TranslationBlock, TranslationConfig } from '../types/translation'
+import type { TranslationBlock, TranslationConfig, TranslationContext } from '../types/translation'
 import { throwIfAborted } from '../utils/translationImage'
 
 export type ServiceKind = 'ocr' | 'ocr-model' | 'mymemory' | 'tencent' | 'deepl' | 'libretranslate'
@@ -106,13 +106,21 @@ export async function tencentHeaders(config: TranslationConfig, payload: string,
     timestamp: String(timestamp), region: config.region || 'ap-guangzhou',
   }
 }
-export async function translateProviderBlocks(blocks: TranslationBlock[], config: TranslationConfig, signal: AbortSignal, request: ServiceRequest, onlyIds: string[], onProgress?: (blocks: TranslationBlock[]) => Promise<void>) {
+export async function translateProviderBlocks(blocks: TranslationBlock[], config: TranslationConfig, signal: AbortSignal, request: ServiceRequest, onlyIds: string[], onProgress?: (blocks: TranslationBlock[]) => Promise<void>, translationContext?: TranslationContext) {
   validateTranslationConfig(config)
   const pending = blocks.filter((block) => onlyIds.includes(block.id))
   const results = new Map<string, string>()
   let tencentRequested = false
   if (config.provider === 'deepl') {
-    const context = [...blocks.map((block) => block.source).join('\n')].slice(0, 6000).join('')
+    const contextParts: string[] = []
+    if (translationContext?.glossary?.length) {
+      contextParts.push('Terminology: ' + translationContext.glossary.slice(0, 30).map(g => `${g.source}=${g.target}`).join('; '))
+    }
+    if (translationContext?.previousPages?.length) {
+      contextParts.push(translationContext.previousPages.slice(-4).map(p => p.source).join('\n'))
+    }
+    contextParts.push(blocks.map((block) => block.source).join('\n'))
+    const context = [...contextParts.join('\n')].slice(0, 6000).join('')
     const options = { target_lang: language(config.targetLanguage, 'deepl'), ...(config.sourceLanguage === 'auto' ? {} : { source_lang: config.sourceLanguage.startsWith('zh-') ? 'ZH' : config.sourceLanguage.toUpperCase() }), context }
     let offset = 0
     while (offset < pending.length) {

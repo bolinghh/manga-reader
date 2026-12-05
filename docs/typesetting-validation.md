@@ -1,4 +1,4 @@
-# MangaReader 内置 OCR 与嵌字验证记录
+# Manga Reader 内置 OCR 与嵌字验证记录
 
 2026-10-02，Windows x64 开发主机。
 

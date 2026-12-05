@@ -89,12 +89,50 @@ watch(
 
             <div class="panel-section mt-3">
               <div class="panel-row">
+                <label class="panel-row__label" for="reader-contrast">对比度</label>
+                <output class="panel-row__value" for="reader-contrast">{{ Math.round(settings.contrast * 100) }}%</output>
+              </div>
+              <div class="px-4 pb-5 pt-3">
+                <input id="reader-contrast" v-model.number="settings.contrast" type="range" min="0.7" max="1.6" step="0.05" class="range" aria-describedby="contrast-help" />
+                <p id="contrast-help" class="mt-3 text-xs leading-5 text-[color:var(--text-dim)]">适当提高对比度可改善发灰扫描漫的黑线与文字清晰度。</p>
+              </div>
+            </div>
+
+            <div class="panel-section mt-3">
+              <div class="panel-row">
                 <label class="panel-row__label" for="reader-warmth">暖色护眼</label>
                 <output class="panel-row__value" for="reader-warmth">{{ Math.round(settings.warmth * 100) }}%</output>
               </div>
               <div class="px-4 pb-5 pt-3">
                 <input id="reader-warmth" v-model.number="settings.warmth" type="range" min="0" max="1" step="0.05" class="range" aria-describedby="warmth-help" />
                 <p id="warmth-help" class="mt-3 text-xs leading-5 text-[color:var(--text-dim)]">叠加柔和暖色，适合夜间或长时间阅读。</p>
+              </div>
+            </div>
+
+            <div class="panel-section mt-3">
+              <div class="panel-row items-start">
+                <div class="min-w-0 pr-3">
+                  <span class="panel-row__label">夜间反色（黑底护眼）</span>
+                  <p class="mt-1.5 text-xs leading-5 text-[color:var(--text-dim)]">反转白底黑字漫画为黑底阅读，保留彩色色相。</p>
+                </div>
+                <button
+                  class="toggle mt-0.5"
+                  :class="settings.invert ? 'is-on' : ''"
+                  role="switch"
+                  :aria-checked="settings.invert"
+                  aria-label="夜间反色"
+                  @click="settings.invert = !settings.invert"
+                />
+              </div>
+            </div>
+
+            <div class="panel-section mt-3">
+              <div class="panel-row">
+                <label class="panel-row__label" for="reader-loupe-zoom">放大镜倍率</label>
+                <output class="panel-row__value" for="reader-loupe-zoom">{{ settings.loupeZoom.toFixed(1) }}×</output>
+              </div>
+              <div class="px-4 pb-5 pt-3">
+                <input id="reader-loupe-zoom" v-model.number="settings.loupeZoom" type="range" min="1.5" max="4" step="0.1" class="range" />
               </div>
             </div>
           </section>

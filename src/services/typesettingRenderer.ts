@@ -13,11 +13,36 @@ export interface TypesettingPlan {
   bgColor: string
   fgColor: string
   strokeColor?: string
+  strokeWidth?: number
+  fontFamily: string
+  fontWeight: 'normal' | 'bold'
+  lineHeight: number
   eraseRect?: TranslationRect
   slots?: TypesettingSlot[]
   contourFitted?: boolean
 }
-export interface TypesettingOptions { targetLanguage?: string }
+export interface TypesettingOptions { targetLanguage?: string; defaultFontFamily?: string }
+
+export const TYPESETTING_FONTS = [
+  { key: 'default', label: '思源黑体（内置）', css: '"MangaReader Dialogue", "Noto Sans SC", "Microsoft YaHei", sans-serif' },
+  { key: 'hei', label: '现代黑体', css: '"Microsoft YaHei", "PingFang SC", "MangaReader Dialogue", sans-serif' },
+  { key: 'song', label: '旁白宋体', css: '"SimSun", "Songti SC", "Noto Serif CJK SC", "MangaReader Dialogue", serif' },
+  { key: 'kai', label: '手写楷体', css: '"KaiTi", "Kaiti SC", "STKaiti", "MangaReader Dialogue", serif' },
+  { key: 'round', label: '可爱圆体', css: '"YouYuan", "STYuanti", "Microsoft YaHei UI", "MangaReader Dialogue", sans-serif' },
+] as const
+
+export function resolveTypesettingFont(fontKey: string | undefined, weight: 'normal' | 'bold', size: number) {
+  const family = TYPESETTING_FONTS.find(item => item.key === fontKey)?.css || TYPESETTING_FONTS[0].css
+  return `${weight === 'bold' ? '700 ' : ''}${size}px ${family}`
+}
+
+function autoContrastStroke(fgColor: string) {
+  const hex = fgColor.replace('#', '')
+  if (hex.length !== 6) return '#ffffff'
+  const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16)
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b
+  return luma < 128 ? '#ffffff' : '#000000'
+}
 
 export const CJK_H2V: Record<string, string> = {
   '‥': '︰', '—': '︱', '―': '|', '–': '︲', '_': '︴',
@@ -209,12 +234,15 @@ function attemptContourLayout(
   vertical: boolean,
   pageWidth: number,
   pageHeight: number,
+  fontKey?: string,
+  fontWeight: 'normal' | 'bold' = 'normal',
+  lineHeight = 1.25,
 ): { rect: TranslationRect; lines: string[]; slots: TypesettingSlot[] } | null {
   const minX = Math.min(...polyPx.map(p => p.x)), maxX = Math.max(...polyPx.map(p => p.x))
   const minY = Math.min(...polyPx.map(p => p.y)), maxY = Math.max(...polyPx.map(p => p.y))
 
   if (vertical) {
-    const colAdvance = size * 1.25
+    const colAdvance = size * lineHeight
     const charStep = size * 1.08
     const pad = Math.max(2, pageHeight * 0.0025)
     const maxCols = Math.min(20, Math.floor((maxX - minX) / colAdvance))
@@ -251,8 +279,8 @@ function attemptContourLayout(
     return null
   }
 
-  ctx.font = `${size}px "MangaReader Dialogue"`
-  const leading = size * 1.25
+  ctx.font = resolveTypesettingFont(fontKey, fontWeight, size)
+  const leading = size * lineHeight
   const pad = Math.max(2, pageWidth * 0.0025)
   const maxLines = Math.min(24, Math.floor((maxY - minY) / leading))
   for (let k = 1; k <= maxLines; k++) {
@@ -311,7 +339,11 @@ export function planTypesetting(
 
     const bgColor = edit?.bgColor || geometry?.bgColor || '#ffffff'
     const fgColor = edit?.fgColor || geometry?.fgColor || '#000000'
-    const strokeColor = geometry?.strokeColor
+    const fontFamily = edit?.fontFamily || options.defaultFontFamily || 'default'
+    const fontWeight = edit?.fontWeight || 'normal'
+    const lineHeight = edit?.lineHeight && Number.isFinite(edit.lineHeight) ? Math.min(1.6, Math.max(1.05, edit.lineHeight)) : 1.25
+    const strokeWidth = edit?.strokeWidth
+    const strokeColor = strokeWidth === 0 ? undefined : (edit?.strokeColor || geometry?.strokeColor || (strokeWidth && strokeWidth > 0 ? autoContrastStroke(fgColor) : undefined))
     const angle = geometry?.angle ?? 0
 
     const useContour = !edit?.layoutRect && (geometry?.bubblePolygon?.length ?? 0) >= 6
@@ -321,11 +353,11 @@ export function planTypesetting(
     const polyBoxW = polyPx ? Math.max(...polyPx.map(p => p.x)) - Math.min(...polyPx.map(p => p.x)) : w
 
     const minimum = width * .008
-    const maximum = Math.max(minimum, Math.min(width * .045, (vertical ? polyBoxW : polyBoxH) / 1.25))
+    const maximum = Math.max(minimum, Math.min(width * .045, (vertical ? polyBoxW : polyBoxH) / lineHeight))
 
     const attemptRect = (size: number) => {
       if (vertical) {
-        const colAdvance = size * 1.25
+        const colAdvance = size * lineHeight
         const charStep = size * 1.08
         const maxCols = Math.floor(w / colAdvance)
         if (maxCols < 1) return null
@@ -333,16 +365,16 @@ export function planTypesetting(
         if (!cols || cols.length > maxCols) return null
         return { size, lines: cols, rect, contourFitted: false as const }
       }
-      ctx.font = `${size}px "MangaReader Dialogue"`
+      ctx.font = resolveTypesettingFont(fontFamily, fontWeight, size)
       const lines = wrapDialogue(text, w, value => ctx.measureText(value).width)
-      return lines.length * size * 1.25 <= h && lines.every(line => ctx.measureText(line).width <= w)
+      return lines.length * size * lineHeight <= h && lines.every(line => ctx.measureText(line).width <= w)
         ? { size, lines, rect, contourFitted: false as const }
         : null
     }
 
     const attempt = (size: number): { size: number; lines: string[]; rect: TranslationRect; slots?: TypesettingSlot[]; contourFitted: boolean } | null => {
       if (polyPx) {
-        const contourFit = attemptContourLayout(ctx, polyPx, centerPx, text, size, vertical, width, height)
+        const contourFit = attemptContourLayout(ctx, polyPx, centerPx, text, size, vertical, width, height, fontFamily, fontWeight, lineHeight)
         if (contourFit) return { size, lines: contourFit.lines, rect: contourFit.rect, slots: contourFit.slots, contourFitted: true }
       }
       return attemptRect(size)
@@ -369,6 +401,10 @@ export function planTypesetting(
       bgColor,
       fgColor,
       strokeColor,
+      strokeWidth,
+      fontFamily,
+      fontWeight,
+      lineHeight,
       eraseRect: edit?.eraseRect && normalizeRect(edit.eraseRect),
       slots: best.slots,
       contourFitted: best.contourFitted,
@@ -452,7 +488,7 @@ export async function renderTypesetting(
       ctx.translate(cx, cy); ctx.rotate(plan.angle * Math.PI / 180); ctx.translate(-cx, -cy)
     }
 
-    ctx.font = `${plan.fontSize}px "MangaReader Dialogue"`
+    ctx.font = resolveTypesettingFont(plan.fontFamily, plan.fontWeight, plan.fontSize)
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
 
@@ -460,7 +496,7 @@ export async function renderTypesetting(
     for (const pass of passes) {
       if (pass === 'stroke') {
         ctx.strokeStyle = plan.strokeColor!
-        ctx.lineWidth = Math.max(2, plan.fontSize * 0.14)
+        ctx.lineWidth = plan.strokeWidth && plan.strokeWidth > 0 ? Math.max(1.5, plan.fontSize * (plan.strokeWidth * 0.055)) : Math.max(2, plan.fontSize * 0.14)
         ctx.lineJoin = 'round'
         ctx.miterLimit = 2
       } else {
@@ -468,7 +504,7 @@ export async function renderTypesetting(
       }
 
       if (plan.vertical) {
-        const colAdvance = plan.fontSize * 1.25
+        const colAdvance = plan.fontSize * plan.lineHeight
         const charStep = plan.fontSize * 1.08
         const slots = plan.slots || plan.lines.map((colText, i) => {
           const totalW = plan.lines.length * colAdvance
@@ -495,7 +531,7 @@ export async function renderTypesetting(
           })
         }
       } else {
-        const leading = plan.fontSize * 1.25
+        const leading = plan.fontSize * plan.lineHeight
         const slots = plan.slots || plan.lines.map((line, i) => {
           const top = r.y * height + (r.height * height - plan.lines.length * leading) / 2 + leading / 2
           return { x: (r.x + r.width / 2) * width, y: top + i * leading, text: line }

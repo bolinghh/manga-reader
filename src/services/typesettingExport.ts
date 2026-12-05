@@ -4,7 +4,7 @@ import type { Comic, ReaderFile } from '../types'
 import type { TranslationConfig, TranslationRecord, TypesettingEdit } from '../types/translation'
 import { backgroundPageSource } from './backgroundPageSource'
 import { pageTranslationKey } from './translationTask'
-import { getTranslationCache, getTypesettingEdits, saveTranslationCache } from './translationCache'
+import { getEffectiveGlossary, getTranslationCache, getTypesettingEdits, glossaryFingerprint, saveTranslationCache } from './translationCache'
 import { recognizeTranslation } from './translation'
 import { mergeTypesettingGeometry } from './typesettingGeometry'
 import { loadDialogueFont, planTypesetting, renderTypesetting } from './typesettingRenderer'
@@ -43,15 +43,16 @@ async function destination(comic:Comic,files:ReaderFile[],kind:'png'|'cbz',name:
   return {add:async(entry:string,data:Uint8Array)=>zip?zip.add(entry,data):write(data),finish:async(report?:string)=>{throwIfAborted(signal);await zip?.finish();if(writable)await writable.close();else download(new Blob(chunks,{type:kind==='png'?'image/png':'application/zip'}),name);if(report)download(new Blob([report],{type:'application/json'}),`${name}.unprocessed.json`)},abort:async()=>{chunks.length=0;if(writable)await writable.abort()}}
 }
 /** Owns an independent source session. No translation-provider calls are made by export. */
-export async function exportTypesetComic(comic:Comic,files:ReaderFile[],config:TranslationConfig,kind:'png'|'cbz',pageIndex:number,signal:AbortSignal,status:(value:string)=>void){
+export async function exportTypesetComic(comic:Comic,files:ReaderFile[],config:TranslationConfig,kind:'png'|'cbz',pageIndex:number,signal:AbortSignal,status:(value:string)=>void,defaultFontFamily='default'){
   const source=backgroundPageSource(comic,files),indices=kind==='png'?[pageIndex]:Array.from({length:comic.totalPages||files.length},(_,i)=>i)
   const pages=new Map<number,Page>(),issues:Issue[]=[]
+  const glossaryHash=glossaryFingerprint(await getEffectiveGlossary(comic).catch(()=>[]))
   let sink:Awaited<ReturnType<typeof destination>>=null
   try{
     await loadDialogueFont();throwIfAborted(signal)
     for(const index of indices){
       status(`检查嵌字：第 ${index+1} / ${comic.totalPages||files.length} 页`)
-      let record=await getTranslationCache(pageTranslationKey(comic,index,config));throwIfAborted(signal)
+      let record=await getTranslationCache(pageTranslationKey(comic,index,config,glossaryHash));throwIfAborted(signal)
       const saved=record?await getTypesettingEdits(record.key):[]
       const edits=Object.fromEntries(saved.filter(edit=>record?.blocks.some(block=>block.id===edit.blockId&&block.source===edit.source)).map(edit=>[edit.blockId,edit]))
       if(!record){issues.push({page:index+1,reason:'尚无此语言和服务对应的译文'});pages.set(index,{edits});continue}
@@ -61,7 +62,7 @@ export async function exportTypesetComic(comic:Comic,files:ReaderFile[],config:T
           try {const fresh=await recognizeTranslation(encodeTranslationFrame(canvas,canvas.width,canvas.height),config,signal);record={...record,blocks:mergeTypesettingGeometry(record.blocks,fresh),updatedAt:Date.now()};await saveTranslationCache(record)}
           catch(cause){throwIfAborted(signal);record={...record,blocks:record.blocks.map(block=>block.typesetting?block:{...block,typesetting:{safe:false,reason:'本地气泡边界未能准备，请补充识别或手动调整'}})}}
         }
-        const planned=planTypesetting(canvas.getContext('2d')!,canvas.width,canvas.height,record.blocks,edits,{targetLanguage:config.targetLanguage})
+        const planned=planTypesetting(canvas.getContext('2d')!,canvas.width,canvas.height,record.blocks,edits,{targetLanguage:config.targetLanguage,defaultFontFamily})
         issues.push(...planned.issues.map(issue=>({page:index+1,...issue})))
         if(!record.complete)issues.push({page:index+1,reason:'本页翻译尚未完成'})
         pages.set(index,{record,edits})
@@ -78,7 +79,7 @@ export async function exportTypesetComic(comic:Comic,files:ReaderFile[],config:T
       const canvas=await source.render(index,signal)
       try{
         const page=pages.get(index)!
-        if(page.record?.blocks.length){const result=await renderTypesetting(canvas.width,canvas.height,page.record.blocks,page.edits,{targetLanguage:config.targetLanguage});try{throwIfAborted(signal);canvas.getContext('2d')!.drawImage(result.canvas,0,0)}finally{result.canvas.width=0;result.canvas.height=0}}
+        if(page.record?.blocks.length){const result=await renderTypesetting(canvas.width,canvas.height,page.record.blocks,page.edits,{targetLanguage:config.targetLanguage,defaultFontFamily});try{throwIfAborted(signal);canvas.getContext('2d')!.drawImage(result.canvas,0,0)}finally{result.canvas.width=0;result.canvas.height=0}}
         const blob=await canvasPNG(canvas);if(blob.size>128*1024*1024)throw new Error('单页导出超过 128MB，请使用较小的原图。')
         await sink.add(`${String(index+1).padStart(5,'0')}.png`,new Uint8Array(await blob.arrayBuffer()))
       }finally{canvas.width=0;canvas.height=0}

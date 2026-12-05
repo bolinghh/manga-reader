@@ -95,3 +95,27 @@ export async function listenNativeSourceChanges(callback: (change: NativeSourceC
   if (!isTauri()) return () => {}
   return listen<NativeSourceChange>('library-source-change', (event) => callback(event.payload))
 }
+
+export interface ComicInfoMeta {
+  title?: string
+  series?: string
+  number?: string
+  writer?: string
+  penciller?: string
+  summary?: string
+  genre?: string
+  tags?: string
+  manga?: string
+  languageIso?: string
+  year?: number
+  pageCount?: number
+}
+
+export async function readNativeComicInfo(path: string): Promise<ComicInfoMeta | null> {
+  if (!isTauri()) return null
+  try {
+    return await invoke<ComicInfoMeta | null>('read_comic_info', { path })
+  } catch {
+    return null
+  }
+}

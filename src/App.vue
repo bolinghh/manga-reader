@@ -7,6 +7,7 @@ import ReaderView from './components/ReaderView.vue'
 import AppDialog from './components/AppDialog.vue'
 import TranslationJobsDialog from './components/TranslationJobsDialog.vue'
 import { useTranslationJobs } from './stores/translationJobs'
+import { useTranslationSettings } from './stores/translation'
 import ErrorBoundary from './components/ErrorBoundary.vue'
 import { listenNativeDrops } from './services/nativeFiles'
 import { useReaderSession } from './composables/useReaderSession'
@@ -18,6 +19,7 @@ const { view, activeComic, activeFiles, activeTargetPage, openComic, back } = us
 let stopNativeDrop: (() => void) | undefined
 onMounted(async () => {
   await lib.load()
+  await useTranslationSettings().loadStoredCredentials().catch(() => undefined)
   await translationJobs.load()
   if (isTauri()) {
     const startupFiles = await invoke<string[]>('startup_files')

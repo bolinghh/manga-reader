@@ -1,4 +1,4 @@
-# MangaReader
+# Manga Reader
 
 <!-- impeccable:product-schema 1 -->
 
@@ -28,7 +28,7 @@ Vue 3 与 TypeScript 界面运行于 Tauri 2 桌面窗口，也支持浏览器�
 
 ## Brand Commitments
 
-用户明确要求简约易用、具有 Apple 的感觉，采用 macOS 书库布局。界面使用石墨灰、暖灰与少量哑光香槟色，封面成为视觉焦点。保留 MangaReader 名称、中文界面、真实漫画封面和原生窗口栏。
+用户明确要求简约易用、具有 Apple 的感觉，采用 macOS 书库布局。界面使用石墨灰、暖灰与少量哑光香槟色，封面成为视觉焦点。保留 Manga Reader 名称、中文界面、真实漫画封面和原生窗口栏。
 
 ## Evidence on Hand
 

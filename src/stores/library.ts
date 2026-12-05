@@ -4,7 +4,7 @@ import type { Bookmark, Comic, ComicFormat, ComicSource, ImportResult, ReadingSe
 import { makeContentSignature, makeSourceId, makeSourceKey, naturalCompare } from '../utils/library'
 import { isNativeDirectory, nativeAvailable, nativeFileInfo, pickNativeDirectory, pickNativeFiles, readNativeAsFile, scanNativeDirectory, type NativeBookCandidate } from '../services/nativeFiles'
 import { remove as removeNativeFile } from '@tauri-apps/plugin-fs'
-import { clearNativeReaderCache, closeNativeReaderFiles, openNativeReaderSource } from '../services/nativeReader'
+import { clearNativeReaderCache, closeNativeReaderFiles, openNativeReaderSource, readNativeComicInfo } from '../services/nativeReader'
 import { clearAllTranslations, clearBookTranslations } from '../services/translationCache'
 import { clearBrowserPages, deleteBrowserPages } from '../services/browserPageCache'
 import { sourceWasChanged } from '../utils/sourceChanges'
@@ -115,8 +115,9 @@ export const useLibrary = defineStore('library', () => {
   }
 
   const filtered = computed(() => {
+    const needle = query.value.trim().toLowerCase()
     const result = comics.value
-      .filter((c) => (query.value ? c.title.toLowerCase().includes(query.value.toLowerCase()) : true))
+      .filter((c) => (needle ? c.title.toLowerCase().includes(needle) || (c.series || '').toLowerCase().includes(needle) || (c.author || '').toLowerCase().includes(needle) || c.tags.some(t => t.toLowerCase().includes(needle)) : true))
       .filter((c) => (activeTag.value ? c.tags.includes(activeTag.value) : true))
       .filter((c) => {
         if (shelfFilter.value === 'unread') return c.lastReadAt <= 0
@@ -234,12 +235,14 @@ export const useLibrary = defineStore('library', () => {
     await safePut(c)
   }
 
-  async function updateComic(id: string, patch: Pick<Comic, 'title' | 'tags'> & { series?: string; cover?: string }) {
+  async function updateComic(id: string, patch: Pick<Comic, 'title' | 'tags'> & { series?: string; author?: string; summary?: string; cover?: string }) {
     const comic = comics.value.find((item) => item.id === id)
     if (!comic) return false
     comic.title = patch.title.trim() || comic.title
     comic.tags = [...new Set(patch.tags.map((tag) => tag.trim()).filter(Boolean))]
     comic.series = patch.series?.trim() || undefined
+    if (patch.author !== undefined) comic.author = patch.author.trim() || undefined
+    if (patch.summary !== undefined) comic.summary = patch.summary.trim() || undefined
     if (patch.cover !== undefined) comic.cover = patch.cover
     return safePut(comic)
   }
@@ -324,12 +327,15 @@ export const useLibrary = defineStore('library', () => {
   interface ReadingStats {
     totalMs: number
     sessionCount: number
+    avgSessionMs: number
     streakDays: number
     weekMs: number
     weekSessions: number
     pagesTurned: number
     comicsTouched: number
     daily: { label: string; dayKey: string; ms: number }[]
+    heatmap: { date: string; label: string; ms: number; level: 0 | 1 | 2 | 3 | 4 }[]
+    topComics: { comicId: string; title: string; ms: number; pages: number }[]
   }
   async function readingStats(): Promise<ReadingStats> {
     const rows = await db.readingSessions.toArray()
@@ -339,10 +345,17 @@ export const useLibrary = defineStore('library', () => {
     const durationOf = (r: ReadingSession) => Math.max(0, (r.endedAt || r.startedAt) - r.startedAt)
     const valid = rows.filter((r) => durationOf(r) >= MIN_MS && durationOf(r) <= MAX_MS)
     const totalMs = valid.reduce((sum, r) => sum + durationOf(r), 0)
+    const avgSessionMs = valid.length ? Math.round(totalMs / valid.length) : 0
     const pagesTurned = valid.reduce((sum, r) => sum + Math.abs((r.endPosition || 0) - (r.startPosition || 0)), 0)
     const comicsTouched = new Set(valid.map((r) => r.comicId)).size
 
-    const dayKeys = new Set(valid.map((r) => new Date(r.startedAt).toDateString()))
+    const dayMsMap = new Map<string, number>()
+    for (const r of valid) {
+      const k = new Date(r.startedAt).toDateString()
+      dayMsMap.set(k, (dayMsMap.get(k) || 0) + durationOf(r))
+    }
+
+    const dayKeys = new Set(dayMsMap.keys())
     const cursor = new Date()
     cursor.setHours(0, 0, 0, 0)
     if (!dayKeys.has(cursor.toDateString())) cursor.setTime(cursor.getTime() - DAY) // 今天未读则从昨天起算
@@ -366,19 +379,49 @@ export const useLibrary = defineStore('library', () => {
       day.setHours(0, 0, 0, 0)
       day.setTime(day.getTime() - offset * DAY)
       const key = day.toDateString()
-      const ms = valid.filter((r) => new Date(r.startedAt).toDateString() === key).reduce((sum, r) => sum + durationOf(r), 0)
+      const ms = dayMsMap.get(key) || 0
       daily.push({ label: offset === 0 ? '今天' : WEEKDAY[day.getDay()], dayKey: key, ms })
     }
+
+    // 近 8 周（56 天）热力图
+    const heatmap: { date: string; label: string; ms: number; level: 0 | 1 | 2 | 3 | 4 }[] = []
+    for (let offset = 55; offset >= 0; offset--) {
+      const day = new Date()
+      day.setHours(0, 0, 0, 0)
+      day.setTime(day.getTime() - offset * DAY)
+      const ms = dayMsMap.get(day.toDateString()) || 0
+      const level: 0 | 1 | 2 | 3 | 4 = ms === 0 ? 0 : ms < 10 * 60000 ? 1 : ms < 30 * 60000 ? 2 : ms < 60 * 60000 ? 3 : 4
+      const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+      heatmap.push({ date, label: `${day.getMonth() + 1}/${day.getDate()}`, ms, level })
+    }
+
+    // 最常阅读 Top 5 漫画
+    const byComic = new Map<string, { ms: number; pages: number }>()
+    for (const r of valid) {
+      const cur = byComic.get(r.comicId) || { ms: 0, pages: 0 }
+      cur.ms += durationOf(r)
+      cur.pages += Math.abs((r.endPosition || 0) - (r.startPosition || 0))
+      byComic.set(r.comicId, cur)
+    }
+    const comicTitles = new Map(comics.value.map(c => [c.id, c.title]))
+    const topComics = [...byComic.entries()]
+      .filter(([id]) => comicTitles.has(id))
+      .sort((a, b) => b[1].ms - a[1].ms)
+      .slice(0, 5)
+      .map(([comicId, info]) => ({ comicId, title: comicTitles.get(comicId)!, ms: info.ms, pages: info.pages }))
 
     return {
       totalMs,
       sessionCount: valid.length,
+      avgSessionMs,
       streakDays,
       weekMs: weekRows.reduce((sum, r) => sum + durationOf(r), 0),
       weekSessions: weekRows.length,
       pagesTurned,
       comicsTouched,
       daily,
+      heatmap,
+      topComics,
     }
   }
 
@@ -474,9 +517,19 @@ export const useLibrary = defineStore('library', () => {
     }
     try {
       if (candidate.kind === 'images') {
+        const info = await readNativeComicInfo(candidate.sourcePath)
+        const extraTags = [
+          ...(info?.genre ? info.genre.split(/[,，/]/) : []),
+          ...(info?.tags ? info.tags.split(/[,，/]/) : []),
+        ].map(t => t.trim()).filter(Boolean)
         const coverFile = await readNativeAsFile(candidate.paths[0], mimeForImage(candidate.paths[0]))
         const comic = await addComic({
-          title: candidate.title,
+          title: info?.title?.trim() || candidate.title,
+          series: info?.series?.trim() || undefined,
+          author: info?.writer?.trim() || info?.penciller?.trim() || undefined,
+          summary: info?.summary?.trim() || undefined,
+          language: info?.languageIso?.trim() || undefined,
+          pageDir: info?.manga && /^(yes|yesandrighttoleft)$/i.test(info.manga.trim()) ? 'rtl' : undefined,
           format: 'images',
           cover: await makeCover(coverFile),
           sourceKey,
@@ -484,7 +537,7 @@ export const useLibrary = defineStore('library', () => {
           contentSignature: makeContentSignature(candidate.size, candidate.modified, candidate.paths),
           source: { type: 'native-dir', rootPath: candidate.sourcePath, pagePaths: candidate.paths, signature: sourceKey, status: 'available' },
           totalPages: candidate.paths.length,
-          tags: ['images'],
+          tags: [...new Set(['images', ...extraTags])],
         })
         result.added.push(comic)
         return
@@ -510,14 +563,26 @@ export const useLibrary = defineStore('library', () => {
         })
         result.added.push(comic)
       } else {
-        const resources = await openNativeReaderSource(candidate.sourcePath)
+        const [resources, info] = await Promise.all([
+          openNativeReaderSource(candidate.sourcePath),
+          readNativeComicInfo(candidate.sourcePath),
+        ])
         try {
           if (!resources.length) throw new Error('压缩包内没有图片')
           const first = resources[0]
           if (first.kind !== 'native-resource') throw new Error('无法建立原生压缩包会话')
+          const extraTags = [
+            ...(info?.genre ? info.genre.split(/[,，/]/) : []),
+            ...(info?.tags ? info.tags.split(/[,，/]/) : []),
+          ].map(t => t.trim()).filter(Boolean)
           const coverFile = new File([await (await fetch(first.url)).blob()], first.name, { type: first.type })
           const comic = await addComic({
-            title: candidate.title,
+            title: info?.title?.trim() || candidate.title,
+            series: info?.series?.trim() || undefined,
+            author: info?.writer?.trim() || info?.penciller?.trim() || undefined,
+            summary: info?.summary?.trim() || undefined,
+            language: info?.languageIso?.trim() || undefined,
+            pageDir: info?.manga && /^(yes|yesandrighttoleft)$/i.test(info.manga.trim()) ? 'rtl' : undefined,
             format: 'images',
             cover: await makeCover(coverFile),
             sourceKey,
@@ -525,7 +590,7 @@ export const useLibrary = defineStore('library', () => {
             contentSignature: makeContentSignature(candidate.size, candidate.modified, candidate.paths),
             source: { type: 'native-file', path: candidate.sourcePath, signature: sourceKey, status: 'available' },
             totalPages: resources.length,
-            tags: ['images'],
+            tags: [...new Set(['images', ...extraTags])],
           })
           result.added.push(comic)
         } finally {
@@ -575,7 +640,7 @@ export const useLibrary = defineStore('library', () => {
       await importNativeCandidate({
         rootPath: path,
         sourcePath: path,
-        title: info.name.replace(/\.(pdf|cbz|zip|cbr|rar)$/i, ''),
+        title: info.name.replace(/\.(pdf|cbz|zip|cbr|rar|cb7|7z)$/i, ''),
         kind: /\.pdf$/i.test(info.name) ? 'pdf' : 'archive',
         paths: [path],
         size: info.size,
@@ -771,7 +836,7 @@ export const useLibrary = defineStore('library', () => {
       // Delete only the explicit page files belonging to this book; never recurse into the directory.
       for (const path of source.pagePaths) await removeNativeFile(path)
     } else {
-      throw new Error('此来源不能由 MangaReader 删除。')
+      throw new Error('此来源不能由 Manga Reader 删除。')
     }
     await removeComic(id)
   }
@@ -800,7 +865,7 @@ export const useLibrary = defineStore('library', () => {
     return {
       schemaVersion: 2,
       exportedAt: new Date().toISOString(),
-      app: 'MangaReader',
+      app: 'Manga Reader',
       comics: exportedComics,
       bookmarks: bookmarks.value.map((bookmark) => ({ ...bookmark })),
     }

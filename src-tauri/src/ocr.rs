@@ -25,7 +25,7 @@ fn start_process(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
     let data_root = app.path().app_data_dir().map_err(|_| "无法定位 OCR 数据目录。")?.join("ocr");
     let bundled = root.join("mangareader-ocr.exe");
     let mut command = if !cfg!(debug_assertions) || bundled.is_file() {
-        if !bundled.is_file() || !root.join("models/manifest.json").is_file() { return Err("内置 OCR 组件缺失，请重新安装 MangaReader。".into()) }
+        if !bundled.is_file() || !root.join("models/manifest.json").is_file() { return Err("内置 OCR 组件缺失，请重新安装 Manga Reader。".into()) }
         let mut command = Command::new(bundled);
         command.current_dir(&root).env("MANGAREADER_OCR_BUNDLED_MODELS", root.join("models"));
         command

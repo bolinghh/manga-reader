@@ -9,7 +9,7 @@ const info = ref('')
 onErrorCaptured((err, _instance, trace) => {
   error.value = err instanceof Error ? err : new Error(String(err))
   info.value = trace
-  console.error('[MangaReader] 未捕获的组件错误:', err, trace)
+  console.error('[Manga Reader] 未捕获的组件错误:', err, trace)
   return false // 阻止错误继续向上传播导致应用卸载
 })
 

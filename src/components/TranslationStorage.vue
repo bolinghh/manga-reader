@@ -1,12 +1,23 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Comic } from '../types'
-import { DEFAULT_TRANSLATION_CACHE_LIMITS, exportBookTranslations, getTranslationCacheLimits, isBookTranslationRetained, setBookTranslationRetention, setTranslationCacheLimits, translationCacheEvents } from '../services/translationCache'
+import {
+  DEFAULT_TRANSLATION_CACHE_LIMITS,
+  exportBookTranslations,
+  getTranslationCacheLimits,
+  importBookTranslations,
+  isBookTranslationRetained,
+  setBookTranslationRetention,
+  setTranslationCacheLimits,
+  translationCacheEvents,
+} from '../services/translationCache'
+import { confirmDialog } from '../composables/useDialog'
 
 const props = defineProps<{ books: Comic[]; lockedBookIds: string[]; initialBookId?: string }>()
 const selected = ref(props.initialBookId || props.books[0]?.id || '')
 const limits = ref({ ...DEFAULT_TRANSLATION_CACHE_LIMITS })
 const retained = ref(false), busy = ref(false), message = ref(''), error = ref('')
+const importInput = ref<HTMLInputElement>()
 const book = computed(() => props.books.find(value => value.id === selected.value))
 const locked = computed(() => props.lockedBookIds.includes(selected.value))
 let generation = 0
@@ -52,12 +63,38 @@ async function download() {
     try { link.click() } finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000) }
   }, '已导出此书的译文与原文识别。')
 }
+async function onImportFile(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  ;(event.target as HTMLInputElement).value = ''
+  const current = book.value
+  if (!file || !current) return
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(await file.text())
+  } catch {
+    error.value = '译文文件不是有效的 JSON 格式。'
+    return
+  }
+  const replace = await confirmDialog({
+    title: '导入译文方式',
+    message: `准备将译文导入到《${current.title}》。是否先清空此书现有译文再导入？（选“取消”将改为按页合并，选“确认”则覆盖现有译文）`,
+    confirmText: '覆盖导入',
+    cancelText: '合并导入',
+  })
+  let summary = ''
+  await run(async () => {
+    const res = await importBookTranslations(current, parsed, replace ? 'replace' : 'merge')
+    summary = `已导入 ${res.pages} 页译文、${res.recognitions} 页识别与 ${res.typesetting} 条嵌字调整，并已设为保留。`
+  }, '')
+  if (summary && !error.value) message.value = summary
+  await refresh()
+}
 </script>
 
 <template>
   <details class="mt-4 border-b border-[color:var(--line)] pb-4">
-    <summary class="cursor-pointer py-2 font-semibold">译文保存与导出</summary>
-    <p class="translation-muted mt-2">批量翻译会自动保留此书的全部结果。保留的书不受普通缓存容量限制，直到取消保留、清除缓存或移出书架。</p>
+    <summary class="cursor-pointer py-2 font-semibold">译文保存与导入导出</summary>
+    <p class="translation-muted mt-2">批量翻译或导入译文会自动保留此书的全部结果。保留的书不受普通缓存容量限制，直到取消保留、清除缓存或移出书架。</p>
     <label class="mt-4 block text-sm">选择漫画
       <select v-model="selected" class="translation-input mt-2" :disabled="busy || !books.length">
         <option v-if="!books.length" value="">书库中还没有漫画</option>
@@ -67,6 +104,8 @@ async function download() {
     <div class="translation-row mt-3 flex-wrap">
       <button type="button" class="comic-btn" :aria-pressed="retained" :disabled="busy || !book || locked" @click="toggleRetention">{{ retained ? '取消保留此书' : '保留此书全部译文' }}</button>
       <button type="button" class="comic-btn" :disabled="busy || !book" @click="download">导出此书译文</button>
+      <button type="button" class="comic-btn" :disabled="busy || !book" @click="importInput?.click()">导入译文 JSON</button>
+      <input ref="importInput" type="file" accept=".json,application/json" hidden @change="onImportFile" />
     </div>
     <p v-if="locked" class="translation-muted mt-2">此书的翻译任务尚未结束，结果会持续保留。</p>
     <form class="mt-4" @submit.prevent="run(() => setTranslationCacheLimits(limits), '普通缓存容量已保存。')">

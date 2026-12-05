@@ -17,6 +17,8 @@ use tauri::Emitter;
 mod translation;
 mod ocr;
 mod typesetting_export;
+mod credentials;
+mod comic_info;
 
 const CACHE_LIMIT_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 const MAX_PAGE_BYTES: u64 = 128 * 1024 * 1024;
@@ -58,6 +60,7 @@ enum PageSource {
     Direct(PathBuf),
     Zip { entry_index: usize, name: String },
     Rar { name: PathBuf },
+    SevenZ { name: String },
 }
 
 #[derive(Clone, Serialize)]
@@ -194,6 +197,43 @@ fn sort_page_metadata(pages: &mut Vec<(String, u64, PageSource)>) {
     pages.sort_by(|a, b| natord::compare(&a.0, &b.0));
 }
 
+fn safe_archive_path(raw: &str) -> Result<String, String> {
+    let normalized = raw.replace('\\', "/");
+    let trimmed = normalized.trim_start_matches("./");
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.as_bytes().get(1) == Some(&b':')
+        || trimmed.split('/').any(|part| part == "..")
+    {
+        return Err(format!("archive entry has an unsafe path: {raw}"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn list_7z(path: &Path) -> Result<Vec<(String, u64, PageSource)>, String> {
+    let reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
+        .map_err(|error| error.to_string())?;
+    let mut pages = Vec::new();
+    for entry in &reader.archive().files {
+        if entry.is_directory() {
+            continue;
+        }
+        let name = safe_archive_path(entry.name())?;
+        if !is_image_name(&name) {
+            continue;
+        }
+        pages.push((
+            name.clone(),
+            entry.size(),
+            PageSource::SevenZ {
+                name: entry.name().to_string(),
+            },
+        ));
+    }
+    sort_page_metadata(&mut pages);
+    Ok(pages)
+}
+
 fn list_zip(path: &Path) -> Result<Vec<(String, u64, PageSource)>, String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
@@ -281,6 +321,9 @@ fn open_reader_source(
         SessionKind::Archive
     } else if matches!(extension.as_str(), "cbr" | "rar") {
         listed = list_rar(&source_path)?;
+        SessionKind::Archive
+    } else if matches!(extension.as_str(), "cb7" | "7z") {
+        listed = list_7z(&source_path)?;
         SessionKind::Archive
     } else {
         return Err("unsupported native reader source".to_string());
@@ -379,6 +422,31 @@ fn read_page(session: &ReaderSession, page: usize) -> Result<Vec<u8>, String> {
                 archive = header.skip().map_err(|error| error.to_string())?;
             }
         }
+        PageSource::SevenZ { name } => {
+            let mut archive = sevenz_rust::SevenZReader::open(&session.path, sevenz_rust::Password::empty())
+                .map_err(|error| error.to_string())?;
+            let mut found: Option<Vec<u8>> = None;
+            archive
+                .for_each_entries(|entry, r| {
+                    if !entry.is_directory() && entry.name() == name {
+                        if entry.size() > MAX_PAGE_BYTES {
+                            return Err(sevenz_rust::Error::other("archive page exceeds the 128 MB safety limit"));
+                        }
+                        let mut data = Vec::with_capacity(entry.size() as usize);
+                        r.take(MAX_PAGE_BYTES + 1)
+                            .read_to_end(&mut data)
+                            .map_err(sevenz_rust::Error::from)?;
+                        if data.len() as u64 > MAX_PAGE_BYTES {
+                            return Err(sevenz_rust::Error::other("archive page exceeds the 128 MB safety limit"));
+                        }
+                        found = Some(data);
+                        return Ok(false);
+                    }
+                    Ok(true)
+                })
+                .map_err(|error| error.to_string())?;
+            found.ok_or_else(|| "7z page entry was not found".to_string())?
+        }
     };
     if bytes.len() as u64 > MAX_PAGE_BYTES {
         return Err("page exceeds the 128 MB safety limit".to_string());
@@ -429,9 +497,68 @@ fn read_rar_through(state: &NativeState, session: &ReaderSession, target: usize)
     }
 }
 
+fn read_7z_through(state: &NativeState, session: &ReaderSession, target: usize) -> Result<Vec<u8>, String> {
+    let page_indices: HashMap<String, usize> = session
+        .pages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, source)| match source {
+            PageSource::SevenZ { name } => Some((name.clone(), index)),
+            _ => None,
+        })
+        .collect();
+    let target_name = match session.pages.get(target) {
+        Some(PageSource::SevenZ { name }) => name.clone(),
+        _ => return Err("7z page index is out of range".to_string()),
+    };
+    let mut reader = sevenz_rust::SevenZReader::open(&session.path, sevenz_rust::Password::empty())
+        .map_err(|error| error.to_string())?;
+    let mut found: Option<Vec<u8>> = None;
+    reader
+        .for_each_entries(|entry, r| {
+            if entry.is_directory() {
+                return Ok(true);
+            }
+            let entry_name = entry.name().to_string();
+            let Some(&page_index) = page_indices.get(&entry_name) else {
+                return Ok(true);
+            };
+            if entry.size() > MAX_PAGE_BYTES {
+                return Err(sevenz_rust::Error::other("archive page exceeds the 128 MB safety limit"));
+            }
+            let path = cache_path(state, session, &format!("page-{page_index}.bin"));
+            if path.exists() && entry_name != target_name {
+                return Ok(true);
+            }
+            let mut data = Vec::with_capacity(entry.size() as usize);
+            r.take(MAX_PAGE_BYTES + 1)
+                .read_to_end(&mut data)
+                .map_err(sevenz_rust::Error::from)?;
+            if data.len() as u64 > MAX_PAGE_BYTES {
+                return Err(sevenz_rust::Error::other("archive page exceeds the 128 MB safety limit"));
+            }
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(&path, &data);
+            if entry_name == target_name {
+                found = Some(data);
+                return Ok(false);
+            }
+            Ok(true)
+        })
+        .map_err(|error| error.to_string())?;
+    maybe_enforce_cache_limit(state);
+    found.ok_or_else(|| "7z page entry was not found".to_string())
+}
+
 fn read_cached_page(state: &NativeState, session: &ReaderSession, page: usize) -> Result<Vec<u8>, String> {
-    // Solid RAR archives must be traversed once, even when several pages are requested together.
-    let _guard = if matches!(session.pages.first(), Some(PageSource::Rar { .. })) { Some(session.read_lock.lock().map_err(|_| "archive is unavailable")?) } else { None };
+    // Solid RAR / 7z archives must be traversed sequentially, even when several pages are requested together.
+    let _guard = if matches!(session.pages.first(), Some(PageSource::Rar { .. } | PageSource::SevenZ { .. })) {
+        Some(session.read_lock.lock().map_err(|_| "archive is unavailable")?)
+    } else {
+        None
+    };
     let path = cache_path(state, session, &format!("page-{page}.bin"));
     if let Ok(data) = fs::read(&path) {
         if let Ok(file) = File::open(&path) {
@@ -441,6 +568,9 @@ fn read_cached_page(state: &NativeState, session: &ReaderSession, page: usize) -
     }
     if matches!(session.pages.get(page), Some(PageSource::Rar { .. })) {
         return read_rar_through(state, session, page);
+    }
+    if matches!(session.pages.get(page), Some(PageSource::SevenZ { .. })) {
+        return read_7z_through(state, session, page);
     }
     let data = read_page(session, page)?;
     Ok(data)
@@ -673,6 +803,7 @@ fn protocol_response(state: &NativeState, request: tauri::http::Request<Vec<u8>>
                 Some(PageSource::Direct(path)) => path.to_string_lossy().to_string(),
                 Some(PageSource::Zip { name, .. }) => name.clone(),
                 Some(PageSource::Rar { name }) => name.to_string_lossy().to_string(),
+                Some(PageSource::SevenZ { name }) => name.clone(),
                 None => return Err("page index is out of range".to_string()),
             };
             (read_cached_page(state, &session, page)?, mime_for(&name))
@@ -738,9 +869,13 @@ pub fn run() {
             typesetting_export::write_typesetting_export,
             typesetting_export::finish_typesetting_export,
             typesetting_export::cancel_typesetting_export,
+            credentials::get_stored_credential,
+            credentials::set_stored_credential,
+            credentials::delete_stored_credential,
+            comic_info::read_comic_info,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building MangaReader application")
+        .expect("error while building Manga Reader application")
         .run(|_app, event| { if matches!(event, tauri::RunEvent::Exit) { ocr::stop_owned_ocr(); typesetting_export::cleanup(); } });
 }
 
@@ -750,7 +885,7 @@ fn startup_files() -> Vec<String> {
         .skip(1)
         .filter(|arg| {
             let lower = arg.to_lowercase();
-            [".pdf", ".cbz", ".zip", ".cbr", ".rar"]
+            [".pdf", ".cbz", ".zip", ".cbr", ".rar", ".cb7", ".7z"]
                 .iter()
                 .any(|extension| lower.ends_with(extension))
         })

@@ -256,12 +256,12 @@ def _recognize_ctd_array(engine, rgb, session):
     return res
 
 
-def run_ocr_with_preprocessing(engine, image, detector="auto"):
+def run_ocr_with_preprocessing(engine, image, detector="auto", execution_provider="auto"):
     """Run OCR with optional CTD ONNX detection, strip slicing, padding, and dark-invert/gamma retries."""
     rgb = np.asarray(image)
     ctd_raw_mask = None
     if detector in ("auto", "ctd") and hasattr(engine, "crop_text_regions") and hasattr(engine, "recognize_txt"):
-        session = ocr_ctd.get_ctd_session()
+        session = ocr_ctd.get_ctd_session(execution_provider=execution_provider)
         if session is not None:
             ctd_res = _recognize_ctd_array(engine, rgb, session)
             ctd_raw_mask = getattr(ctd_res, "raw_mask", None)

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-09-26T16:36:14.322Z",
-  "title": "Design System: MangaReader",
+  "title": "Design System: Manga Reader",
   "extensions": {
     "colorMeta": {
       "canvas-light": {
@@ -619,7 +619,7 @@
   ],
   "narrative": {
     "northStar": "macOS 本地书库",
-    "overview": "以 macOS Books / Finder 的本地书库为参照，MangaReader 使用石墨灰、暖灰与少量哑光香槟色。中文内容、系统字体与安静的控件共同服务于找书和继续阅读；漫画封面承担主要视觉表现。\n\n界面保持桌面优先的工具密度，用中性色面、细边线与柔和阴影组织层次。这里记录的是已实现的 Vue 前端；Tauri 原生窗口栏保持原样。阅读器沿用既有布局，只共享配色与基础控件语言。",
+    "overview": "以 macOS Books / Finder 的本地书库为参照，Manga Reader 使用石墨灰、暖灰与少量哑光香槟色。中文内容、系统字体与安静的控件共同服务于找书和继续阅读；漫画封面承担主要视觉表现。\n\n界面保持桌面优先的工具密度，用中性色面、细边线与柔和阴影组织层次。这里记录的是已实现的 Vue 前端；Tauri 原生窗口栏保持原样。阅读器沿用既有布局，只共享配色与基础控件语言。",
     "keyCharacteristics": [
       "封面优先，单本与系列使用统一的竖向比例。",
       "紧凑的系统字体层级，中文标签直接说明操作。",

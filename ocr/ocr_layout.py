@@ -248,7 +248,7 @@ def join_dialogue(lines, language):
     return text
 
 
-def result_blocks(result, image, direction, language=None, raw_mask=None, inpainter="auto"):
+def result_blocks(result, image, direction, language=None, raw_mask=None, inpainter="auto", execution_provider="auto"):
     import ocr_inpaint
     from ocr_typesetting import bubble_geometry
     if result.boxes is None or not result.txts:
@@ -329,7 +329,7 @@ def result_blocks(result, image, direction, language=None, raw_mask=None, inpain
     for group in raw_groups.values():
         final_groups.extend(split_unbounded_group(group))
 
-    lama_active = inpainter in ("auto", "lama") and (ocr_inpaint.get_lama_session() is not None)
+    lama_active = inpainter in ("auto", "lama") and (ocr_inpaint.get_lama_session(execution_provider=execution_provider) is not None)
     patch_budget = {"remaining": 360_000 if lama_active else 180_000, "lama_remaining": 8 if lama_active else 0}
     blocks = []
     for group in final_groups:
@@ -354,7 +354,7 @@ def result_blocks(result, image, direction, language=None, raw_mask=None, inpain
             "typesetting": bubble_geometry(
                 group, rgb, white_labels, dark_labels=dark_labels,
                 vertical=vertical, angle=block_angle, patch_budget=patch_budget,
-                raw_mask=raw_mask, inpainter=inpainter,
+                raw_mask=raw_mask, inpainter=inpainter, execution_provider=execution_provider,
             ),
         })
     blocks = sort_blocks_by_panels(blocks, rgb, direction)

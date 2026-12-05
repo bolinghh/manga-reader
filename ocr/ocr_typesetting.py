@@ -330,7 +330,7 @@ def _borderless_lama_geometry(group, rgb, vertical, angle, raw_mask, patch_budge
     }
 
 
-def bubble_geometry(group, rgb, labels, dark_labels=None, vertical=False, angle=0.0, patch_budget=None, raw_mask=None, inpainter="auto"):
+def bubble_geometry(group, rgb, labels, dark_labels=None, vertical=False, angle=0.0, patch_budget=None, raw_mask=None, inpainter="auto", execution_provider="auto"):
     ids = {line["bubble"] for line in group}
     had_label = len(ids) == 1 and 0 not in ids
     mask = None
@@ -343,7 +343,7 @@ def bubble_geometry(group, rgb, labels, dark_labels=None, vertical=False, angle=
     elif all(line["bubble"] == 0 for line in group):
         mask = extract_closed_bubble(group, rgb)
 
-    lama_session = ocr_inpaint.get_lama_session() if (
+    lama_session = ocr_inpaint.get_lama_session(execution_provider=execution_provider) if (
         inpainter in ("auto", "lama") and (patch_budget is None or patch_budget.get("lama_remaining", 1) > 0)
     ) else None
 

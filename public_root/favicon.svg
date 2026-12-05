@@ -1,8 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="MangaReader">
-  <rect width="256" height="256" rx="56" fill="#343431"/>
-  <path d="M128 80C106 65 77 62 48 66v118c29-4 58-1 80 14 22-15 51-18 80-14V66c-29-4-58-1-80 14Z" fill="#f1eee5"/>
-  <path d="M128 82v112" stroke="#9e8a66" stroke-width="8" stroke-linecap="round"/>
-  <path d="M66 102h39M66 126h39M66 150h28" stroke="#9e8a66" stroke-width="8" stroke-linecap="round"/>
-  <path d="M146 39h62c15 0 25 10 25 25v35c0 15-10 25-25 25h-25l-27 20v-20h-10c-15 0-25-10-25-25V64c0-15 10-25 25-25Z" fill="#c6b18b" stroke="#343431" stroke-width="8" stroke-linejoin="round"/>
-  <path d="M147 68h58M147 92h38" stroke="#343431" stroke-width="8" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Manga Reader">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#323336"/>
+      <stop offset="100%" stop-color="#17181a"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="0.78" cy="0.18" r="0.65">
+      <stop offset="0%" stop-color="#c6b18b" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#c6b18b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pageLeft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fcfaf4"/>
+      <stop offset="100%" stop-color="#e8e2d5"/>
+    </linearGradient>
+    <linearGradient id="pageRight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f7f4ec"/>
+      <stop offset="100%" stop-color="#e4ddcf"/>
+    </linearGradient>
+    <linearGradient id="bubbleGrad" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#e4cfa7"/>
+      <stop offset="100%" stop-color="#b59769"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded squircle base -->
+  <rect width="256" height="256" rx="58" fill="url(#bgGrad)"/>
+  <rect width="256" height="256" rx="58" fill="url(#topGlow)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="2"/>
+
+  <!-- Book drop shadow -->
+  <path d="M128 84C102 68 70 64 40 69v122c30-5 62-1 88 15 26-16 58-20 88-15V69c-30-5-62-1-88 15Z" fill="#0d0e0f" fill-opacity="0.55" transform="translate(0, 8)"/>
+
+  <!-- Hardcover backing rim -->
+  <path d="M128 80C102 64 70 61 40 66v122c30-5 62-2 88 14 26-16 58-19 88-14V66c-30-5-62-2-88 14Z" fill="#5c503e" transform="translate(0, 5)"/>
+
+  <!-- Open manga pages -->
+  <path d="M128 79C102 63 70 60 40 65v120c30-5 62-2 88 14V79Z" fill="url(#pageLeft)"/>
+  <path d="M128 79c26-16 58-19 88-14v120c-30-5-62-2-88 14V79Z" fill="url(#pageRight)"/>
+
+  <!-- Center spine crease -->
+  <path d="M128 79v120" stroke="#a69578" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M124 81v116" stroke="#000000" stroke-opacity="0.06" stroke-width="4"/>
+
+  <!-- Left page manga panels -->
+  <rect x="52" y="83" width="60" height="40" rx="4" fill="#d9d1c2" stroke="#806c4e" stroke-width="2.5"/>
+  <path d="M56 116l17-16 14 10 21-18v27H56Z" fill="#806c4e" fill-opacity="0.28"/>
+  <polygon points="52,132 82,132 76,169 52,169" fill="#e2dbcd" stroke="#806c4e" stroke-width="2.5" stroke-linejoin="round"/>
+  <polygon points="89,132 112,132 112,169 83,169" fill="#d9d1c2" stroke="#806c4e" stroke-width="2.5" stroke-linejoin="round"/>
+
+  <!-- Right page manga panel + speedlines -->
+  <rect x="144" y="132" width="58" height="37" rx="4" fill="#e2dbcd" stroke="#806c4e" stroke-width="2.5"/>
+  <path d="M152 146h42M152 156h28" stroke="#806c4e" stroke-width="3" stroke-linecap="round" stroke-opacity="0.7"/>
+
+  <!-- Champagne ribbon bookmark -->
+  <path d="M182 178v26l8-6 8 6v-26Z" fill="#b59769" stroke="#242526" stroke-width="2" stroke-linejoin="round"/>
+
+  <!-- Dialogue bubble shadow -->
+  <path d="M148 33h58c15 0 26 10 26 24v30c0 14-11 24-26 24h-22l-26 20v-20h-10c-15 0-26-10-26-24V57c0-14 11-24 26-24Z" fill="#0d0e0f" fill-opacity="0.35" transform="translate(0, 5)"/>
+
+  <!-- Dialogue speech bubble -->
+  <path d="M148 31h58c15 0 26 10 26 24v30c0 14-11 24-26 24h-22l-26 20v-20h-10c-15 0-26-10-26-24V55c0-14 11-24 26-24Z" fill="url(#bubbleGrad)" stroke="#242526" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M148 61h56M148 81h37" stroke="#242526" stroke-width="7.5" stroke-linecap="round"/>
 </svg>

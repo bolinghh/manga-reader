@@ -36,7 +36,7 @@ const counts = computed(() => ({
 <template>
   <div class="sidebar-brand">
     <BrandMark />
-    <div><strong>MangaReader</strong></div>
+    <div><strong>Manga Reader</strong></div>
     <button v-if="drawerOpen" class="icon-button sidebar-close" aria-label="关闭侧栏" @click="emit('close')"><Icon name="x" /></button>
   </div>
   <div class="sidebar-scroll">

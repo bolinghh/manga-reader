@@ -226,12 +226,16 @@ const editOpen = ref(false)
 const editComic = ref<Comic | null>(null)
 const editTitle = ref('')
 const editSeries = ref('')
+const editAuthor = ref('')
+const editSummary = ref('')
 const editTags = ref('')
 const editCover = ref<string | undefined>()
 async function openEdit(comic: Comic) {
   editComic.value = comic
   editTitle.value = comic.title
   editSeries.value = comic.series || seriesOf(comic.title)
+  editAuthor.value = comic.author || ''
+  editSummary.value = comic.summary || ''
   editTags.value = comic.tags.join(', ')
   editCover.value = await lib.coverDataUrl(comic)
   editOpen.value = true
@@ -241,6 +245,8 @@ async function saveEdit() {
   await lib.updateComic(editComic.value.id, {
     title: editTitle.value,
     series: editSeries.value,
+    author: editAuthor.value,
+    summary: editSummary.value,
     tags: editTags.value.split(/[,，]/),
     cover: editCover.value,
   })
@@ -515,6 +521,13 @@ function formatDuration(ms: number) {
   return m ? `${h} 小时 ${m} 分` : `${h} 小时`
 }
 const statsMaxMs = computed(() => Math.max(1, ...(stats.value?.daily.map((d) => d.ms) ?? [1])))
+const statsTopMaxMs = computed(() => Math.max(1, ...(stats.value?.topComics.map((c) => c.ms) ?? [1])))
+function openStatsComic(comicId: string) {
+  const comic = lib.comics.find(c => c.id === comicId)
+  if (!comic) return
+  statsOpen.value = false
+  emit('open', comic)
+}
 
 // ---- 批量标签 / 系列编辑 ----
 const batchEditOpen = ref(false)
@@ -671,9 +684,9 @@ async function openSidebarDialog(kind: 'bookmarks' | 'jobs') {
     <div v-if="importOpen || manageOpen" class="fixed inset-0 z-40" @click="importOpen = false; manageOpen = false" />
 
     <input ref="folderInput" type="file" webkitdirectory hidden @change="onFolder" />
-    <input ref="fileInput" type="file" multiple accept=".pdf,image/*,.cbz,.cbr,.zip,.rar" hidden @change="onFiles" />
+    <input ref="fileInput" type="file" multiple accept=".pdf,image/*,.cbz,.cbr,.zip,.rar,.cb7,.7z" hidden @change="onFiles" />
     <input ref="relinkFolderInput" type="file" webkitdirectory hidden @change="onRelinkSelection" />
-    <input ref="relinkFileInput" type="file" multiple accept=".pdf,image/*,.cbz,.cbr,.zip,.rar" hidden @change="onRelinkSelection" />
+    <input ref="relinkFileInput" type="file" multiple accept=".pdf,image/*,.cbz,.cbr,.zip,.rar,.cb7,.7z" hidden @change="onRelinkSelection" />
     <input ref="archiveInput" type="file" accept=".cbz,.cbr,.zip,.rar" hidden @change="onArchive" />
     <input ref="batchInput" type="file" webkitdirectory hidden @change="onBatch" />
     <input ref="restoreInput" type="file" accept="application/json,.json" hidden @change="restoreBackup" />
@@ -687,7 +700,7 @@ async function openSidebarDialog(kind: 'bookmarks' | 'jobs') {
       @drop.prevent="onDrop"
     >
       <div v-if="dragActive" class="pointer-events-none fixed inset-4 z-50 grid place-items-center rounded-2xl border-2 border-dashed border-[color:var(--accent)] bg-[color:var(--surface)]/90 text-center backdrop-blur-sm">
-        <div><Icon name="upload" :size="34" /><p class="mt-3 font-semibold text-[color:var(--text)]">松开即可导入</p><p class="mt-1 text-sm text-[color:var(--text-dim)]">支持图片、PDF、CBZ/ZIP、CBR/RAR</p></div>
+        <div><Icon name="upload" :size="34" /><p class="mt-3 font-semibold text-[color:var(--text)]">松开即可导入</p><p class="mt-1 text-sm text-[color:var(--text-dim)]">支持图片、PDF、CBZ/ZIP、CBR/RAR{{ nativeSupported ? '、CB7/7z' : '' }}</p></div>
       </div>
       <div class="library-content-inner">
         <div v-if="importError" class="state-panel state-panel--danger mb-6 flex items-start justify-between gap-4 border border-[color:var(--danger)] bg-[color:var(--danger-soft)] px-4 py-3 text-sm text-[color:var(--danger)]" role="alert">
@@ -832,8 +845,12 @@ async function openSidebarDialog(kind: 'bookmarks' | 'jobs') {
         <form ref="editDialog" class="card w-[460px] max-w-full space-y-4 p-5" role="dialog" aria-modal="true" aria-labelledby="edit-comic-title" @submit.prevent="saveEdit">
           <div class="flex items-center justify-between"><h2 id="edit-comic-title" class="text-xl font-bold text-[color:var(--text)]">编辑书目</h2><button type="button" class="icon-button" aria-label="关闭编辑" @click="editOpen = false"><Icon name="x" :size="19" /></button></div>
           <label class="block text-sm font-medium text-[color:var(--text)]">书名<input v-model="editTitle" required class="mt-1.5 w-full rounded-lg border border-[color:var(--line)] bg-[color:var(--surface)] px-3 py-2.5" /></label>
-          <label class="block text-sm font-medium text-[color:var(--text)]">系列<input v-model="editSeries" class="mt-1.5 w-full rounded-lg border border-[color:var(--line)] bg-[color:var(--surface)] px-3 py-2.5" placeholder="留空则按书名自动归类" /></label>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label class="block text-sm font-medium text-[color:var(--text)]">系列<input v-model="editSeries" class="mt-1.5 w-full rounded-lg border border-[color:var(--line)] bg-[color:var(--surface)] px-3 py-2.5" placeholder="留空则按书名自动归类" /></label>
+            <label class="block text-sm font-medium text-[color:var(--text)]">作者<input v-model="editAuthor" class="mt-1.5 w-full rounded-lg border border-[color:var(--line)] bg-[color:var(--surface)] px-3 py-2.5" placeholder="可选" /></label>
+          </div>
           <label class="block text-sm font-medium text-[color:var(--text)]">标签<input v-model="editTags" class="mt-1.5 w-full rounded-lg border border-[color:var(--line)] bg-[color:var(--surface)] px-3 py-2.5" placeholder="用逗号分隔" /></label>
+          <label class="block text-sm font-medium text-[color:var(--text)]">简介<textarea v-model="editSummary" rows="2" class="mt-1.5 w-full rounded-lg border border-[color:var(--line)] bg-[color:var(--surface)] px-3 py-2 text-sm" placeholder="可选（支持从 ComicInfo.xml 自动读取）" /></label>
           <label class="block text-sm font-medium text-[color:var(--text)]">自定义封面<input type="file" accept="image/*" class="mt-1.5 block w-full text-sm text-[color:var(--text-dim)]" @change="onCoverFile" /></label>
           <div class="flex justify-end gap-3 pt-2"><button type="button" class="comic-btn comic-btn--ghost" @click="editOpen = false">取消</button><button class="comic-btn comic-btn--accent">保存</button></div>
         </form>
@@ -891,6 +908,37 @@ async function openSidebarDialog(kind: 'bookmarks' | 'jobs') {
                   <span class="text-[10px] text-[color:var(--text-dim)]">{{ d.label }}</span>
                 </div>
               </div>
+            </div>
+            <div>
+              <div class="mb-2 flex items-center justify-between">
+                <p class="text-sm font-semibold text-[color:var(--text)]">近 8 周阅读热力图</p>
+                <span class="text-[11px] text-[color:var(--text-dim)]">单次均长 {{ formatDuration(stats.avgSessionMs) }}</span>
+              </div>
+              <div class="stat-heatmap" role="img" aria-label="近 8 周阅读热力图">
+                <div
+                  v-for="cell in stats.heatmap"
+                  :key="cell.date"
+                  class="stat-heatmap__cell"
+                  :data-level="cell.level"
+                  :title="`${cell.date}：${formatDuration(cell.ms)}`"
+                />
+              </div>
+            </div>
+            <div v-if="stats.topComics.length">
+              <p class="mb-2 text-sm font-semibold text-[color:var(--text)]">最常阅读 Top 5</p>
+              <ul class="space-y-2">
+                <li v-for="item in stats.topComics" :key="item.comicId">
+                  <button type="button" class="w-full rounded-lg px-2 py-1.5 text-left transition hover:bg-[color:var(--wash)]" @click="openStatsComic(item.comicId)">
+                    <div class="flex items-center justify-between gap-2 text-xs">
+                      <span class="truncate font-medium text-[color:var(--text)]">{{ item.title }}</span>
+                      <span class="shrink-0 tabular-nums text-[color:var(--text-dim)]">{{ formatDuration(item.ms) }}</span>
+                    </div>
+                    <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[color:var(--surface-3)]">
+                      <div class="h-full rounded-full bg-[color:var(--accent)]" :style="{ width: Math.max(6, Math.round((item.ms / statsTopMaxMs) * 100)) + '%' }" />
+                    </div>
+                  </button>
+                </li>
+              </ul>
             </div>
             <p class="text-xs text-[color:var(--text-dim)]">共 {{ stats.sessionCount }} 次阅读 · 翻页 {{ stats.pagesTurned }} 页 · 仅统计时长 3 秒以上的有效会话</p>
           </template>

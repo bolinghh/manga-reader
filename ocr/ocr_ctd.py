@@ -6,40 +6,39 @@ import numpy as np
 import pyclipper
 from shapely.geometry import Polygon
 import ocr_models
+import ocr_providers
 
 _CTD_LOCK = threading.Lock()
 _CTD_SESSION = None
 _CTD_PATH = None
+_CTD_MODE = None
 
 
 def unload_ctd_session():
-    global _CTD_SESSION, _CTD_PATH
+    global _CTD_SESSION, _CTD_PATH, _CTD_MODE
     with _CTD_LOCK:
         _CTD_SESSION = None
         _CTD_PATH = None
+        _CTD_MODE = None
 
 
 ocr_models.register_unload_callback("ctd", unload_ctd_session)
 
 
-def get_ctd_session():
-    global _CTD_SESSION, _CTD_PATH
+def get_ctd_session(execution_provider="auto"):
+    global _CTD_SESSION, _CTD_PATH, _CTD_MODE
     if not ocr_models.is_pack_installed("ctd"):
         return None
     target = str(ocr_models.pack_path("ctd"))
+    mode = execution_provider if execution_provider in ("auto", "gpu", "cpu") else "auto"
     with _CTD_LOCK:
-        if _CTD_SESSION is not None and _CTD_PATH == target:
+        if _CTD_SESSION is not None and _CTD_PATH == target and _CTD_MODE == mode:
             return _CTD_SESSION
         if not ocr_models.verify_pack_sha256("ctd"):
             return None
-        import onnxruntime as ort
-
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2
-        opts.inter_op_num_threads = 1
-        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        _CTD_SESSION = ort.InferenceSession(target, sess_options=opts, providers=["CPUExecutionProvider"])
+        _CTD_SESSION, _ = ocr_providers.create_ort_session(target, mode=mode, intra_threads=2, inter_threads=1)
         _CTD_PATH = target
+        _CTD_MODE = mode
         return _CTD_SESSION
 
 

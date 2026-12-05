@@ -64,7 +64,7 @@ def main():
     shutil.copy2(ROOT / "MODEL-LICENSE.txt", licenses / "MODEL-LICENSE.txt")
     files = [{"name": str(path.relative_to(OUT)).replace("\\", "/"), "sha256": digest(path)} for path in sorted(OUT.rglob("*")) if path.is_file()]
     source_hash = hashlib.sha256()
-    inputs = ['ocr_server.py', 'ocr_layout.py', 'ocr_panels.py', 'ocr_preprocess.py', 'ocr_typesetting.py', 'ocr_models.py', 'ocr_ctd.py', 'ocr_inpaint.py', 'tencent_bridge.py', 'requirements-build.lock', 'mangareader-ocr.spec', 'models-manifest.json', 'MODEL-LICENSE.txt', 'build_ocr.py']
+    inputs = ['ocr_server.py', 'ocr_layout.py', 'ocr_panels.py', 'ocr_preprocess.py', 'ocr_typesetting.py', 'ocr_models.py', 'ocr_providers.py', 'ocr_ctd.py', 'ocr_inpaint.py', 'tencent_bridge.py', 'requirements-build.lock', 'mangareader-ocr.spec', 'models-manifest.json', 'MODEL-LICENSE.txt', 'build_ocr.py']
     for name in inputs:
         source_hash.update(name.encode()+b'\0'); source_hash.update((ROOT / name).read_bytes())
     (OUT / "runtime-manifest.json").write_text(json.dumps({"protocolVersion": 2, "sourceFingerprint": source_hash.hexdigest(), "files": files}, indent=2), encoding="utf-8")

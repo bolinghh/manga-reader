@@ -13,6 +13,7 @@ from tencent_bridge import BridgeError, forward_tencent
 from ocr_layout import result_blocks
 from ocr_models import manage_optional_pack, optional_packs_status
 from ocr_preprocess import run_ocr_with_preprocessing
+import ocr_providers
 
 MODEL_DIR = Path(os.environ.get("MANGAREADER_OCR_MODELS", str(Path(__file__).resolve().parent / "models")))
 BUNDLED_MODELS = Path(os.environ.get("MANGAREADER_OCR_BUNDLED_MODELS", str(MODEL_DIR)))
@@ -45,16 +46,19 @@ def prepare_model(language):
     return {"state": "loading"}
 
 
-def get_engine(language):
+def get_engine(language, execution_provider="auto"):
     from rapidocr import RapidOCR, LangRec, OCRVersion, ModelType
     name = LANGUAGES.get(language)
     if not name:
         raise ValueError("Unsupported OCR language")
-    if name in ENGINES:
-        ENGINES.move_to_end(name)
-        return ENGINES[name]
+    mode = execution_provider if execution_provider in ("auto", "gpu", "cpu") else "auto"
+    gpu = None if mode == "cpu" else ocr_providers.gpu_provider_name()
+    cache_key = (name, gpu or "cpu")
+    if cache_key in ENGINES:
+        ENGINES.move_to_end(cache_key)
+        return ENGINES[cache_key]
     model_root = BUNDLED_MODELS if language in ("ja", "en", "zh-Hans") else MODEL_DIR
-    engine = RapidOCR(params={
+    params = {
         "Global.model_root_dir": str(model_root),
         "Global.text_score": 0.45,
         "Global.log_level": "warning",
@@ -67,8 +71,21 @@ def get_engine(language):
         "Cls.model_type": ModelType.MOBILE,
         "EngineConfig.onnxruntime.intra_op_num_threads": 2,
         "EngineConfig.onnxruntime.inter_op_num_threads": 1,
-    })
-    ENGINES[name] = engine
+    }
+    if gpu == "DmlExecutionProvider":
+        params["EngineConfig.onnxruntime.use_dml"] = True
+    elif gpu == "CUDAExecutionProvider":
+        params["EngineConfig.onnxruntime.use_cuda"] = True
+    try:
+        engine = RapidOCR(params=params)
+    except Exception:
+        if gpu:
+            params.pop("EngineConfig.onnxruntime.use_dml", None)
+            params.pop("EngineConfig.onnxruntime.use_cuda", None)
+            engine = RapidOCR(params=params)
+        else:
+            raise
+    ENGINES[cache_key] = engine
     while len(ENGINES) > 3:
         ENGINES.popitem(last=False)
     return engine
@@ -93,14 +110,15 @@ def recognize(body):
         raise ValueError("Invalid language or reading direction")
     detector = body.get("detector", "auto")
     inpainter = body.get("inpainter", "auto")
-    if detector not in ("auto", "rapidocr", "ctd") or inpainter not in ("auto", "telea", "lama"):
-        raise ValueError("Invalid detector or inpainter mode")
+    execution_provider = body.get("executionProvider", "auto")
+    if detector not in ("auto", "rapidocr", "ctd") or inpainter not in ("auto", "telea", "lama") or execution_provider not in ("auto", "gpu", "cpu"):
+        raise ValueError("Invalid detector, inpainter, or executionProvider mode")
     image = decode_image(body.get("image"))
     with ENGINE_LOCK:
-        result = run_ocr_with_preprocessing(get_engine(body["language"]), image, detector=detector)
+        result = run_ocr_with_preprocessing(get_engine(body["language"], execution_provider=execution_provider), image, detector=detector, execution_provider=execution_provider)
     with STATUS_LOCK:
         MODEL_STATUS[LANGUAGES[body["language"]]] = {"state": "ready", "stage": "模型已就绪"}
-    return {"blocks": result_blocks(result, image, body["readingDirection"], body["language"], raw_mask=getattr(result, "raw_mask", None), inpainter=inpainter)}
+    return {"blocks": result_blocks(result, image, body["readingDirection"], body["language"], raw_mask=getattr(result, "raw_mask", None), inpainter=inpainter, execution_provider=execution_provider)}
 
 
 def allowed_origin(origin):
@@ -147,11 +165,14 @@ class Handler(BaseHTTPRequestHandler):
             import rapidocr, onnxruntime, PIL  # noqa: F401
             with STATUS_LOCK:
                 models = dict(MODEL_STATUS)
+            available = ocr_providers.available_execution_providers()
+            gpu = ocr_providers.gpu_provider_name(available)
             self.write_json(200, {
                 "ok": True, "protocolVersion": 2, "typesettingGeometry": True,
                 "panelSorting": True, "colorBubbles": True, "verticalTypesetting": True,
                 "optionalEnhancements": True, "optionalPacks": optional_packs_status(),
-                "engine": "RapidOCR 3.9.2 / ONNX Runtime CPU", "languages": list(LANGUAGES),
+                "availableProviders": available, "gpuAvailable": gpu is not None, "gpuProvider": gpu,
+                "engine": f"RapidOCR 3.9.2 / ONNX Runtime ({gpu or 'CPU'})", "languages": list(LANGUAGES),
                 "models": models, "translationRelay": True, "modelPreparation": True,
             })
         except ImportError:
@@ -167,7 +188,10 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= (80_000 if self.path == "/translate/tencent" else 20_000_000):
                 raise ValueError("Invalid request size")
-            body = json.loads(self.rfile.read(length))
+            raw_body = self.rfile.read(length)
+            # Allow up to 120s for CPU inference (e.g. CTD + multi-ROI LaMa) after body upload completes.
+            self.connection.settimeout(120)
+            body = json.loads(raw_body)
             if not isinstance(body, dict):
                 raise ValueError("Expected JSON object")
             response_data = (

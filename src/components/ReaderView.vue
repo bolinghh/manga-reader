@@ -18,6 +18,7 @@ import type { TranslationBlock } from '../types/translation'
 import TranslationPanel from './TranslationPanel.vue'
 import TranslationCard from './TranslationCard.vue'
 import TranslationSettingsDialog from './TranslationSettingsDialog.vue'
+import GlossaryDialog from './GlossaryDialog.vue'
 
 // Lazy-load readers so pdfjs isn't in the initial bundle (faster first paint)
 const ImageReader = defineAsyncComponent(() => import('./readers/ImageReader.vue'))
@@ -28,6 +29,10 @@ const emit = defineEmits<{ (e: 'back'): void; (e: 'open', comic: Comic): void }>
 
 const lib = useLibrary()
 const settings = useReadingSettings()
+const loupePinned = ref(false)
+const loupeHeld = ref(false)
+const loupeActive = computed(() => props.comic.format === 'images' && (loupePinned.value || loupeHeld.value))
+const stageFilter = computed(() => `brightness(${settings.brightness}) contrast(${settings.contrast}) sepia(${settings.warmth})${settings.invert ? ' invert(1) hue-rotate(180deg)' : ''}`)
 const readerRef = ref<ReaderController | null>(null)
 const settingsOpen = ref(false)
 const ReaderComp = computed(() => {
@@ -276,6 +281,14 @@ function isTypingTarget(t: EventTarget | null): boolean {
   const tag = el.tagName
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
 }
+function onKeyUp(e: KeyboardEvent) {
+  if (e.key === 'Alt' && translation.peekingOriginal) translation.setPeekingOriginal(false)
+  if ((e.key === 'z' || e.key === 'Z') && loupeHeld.value) loupeHeld.value = false
+}
+function onWindowBlur() {
+  if (translation.peekingOriginal) translation.setPeekingOriginal(false)
+  if (loupeHeld.value) loupeHeld.value = false
+}
 function onKey(e: KeyboardEvent) {
   // Esc: 优先关闭浮层(帮助/书签/跳转), 否则返回书架
   if (e.key === 'Escape') {
@@ -305,8 +318,14 @@ function onKey(e: KeyboardEvent) {
   const k = e.key
   // 任一浮层(帮助/跳转/书签/缩略图/设置)打开时, 除上面的 Esc 外不应触发阅读器操作,
   // 否则方向键/空格会在弹窗背后偷偷翻页。例外: 帮助面板仍允许用 ? 再次关闭。
-  const overlayOpen = helpOpen.value || jumpOpen.value || bookmarksOpen.value || thumbnailsOpen.value || settingsOpen.value || translation.configOpen || translationJobs.open
+  const overlayOpen = helpOpen.value || jumpOpen.value || bookmarksOpen.value || thumbnailsOpen.value || settingsOpen.value || translation.configOpen || translation.glossaryOpen || translationJobs.open
   if (overlayOpen && !(helpOpen.value && k === '?')) return
+  if (k === 'Alt' && translation.enabled && translation.displayMode === 'typeset') {
+    e.preventDefault(); translation.setPeekingOriginal(true); return
+  }
+  if ((k === 'z' || k === 'Z') && !e.ctrlKey && !e.metaKey && !e.altKey && props.comic.format === 'images') {
+    loupeHeld.value = true; return
+  }
   if ((k === 't' || k === 'T') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault(); toggleTranslation()
   } else if (translation.selecting) {
@@ -354,7 +373,7 @@ function zone(dir: 'prev' | 'next') {
 // wheel paging for paged formats
 let wheelLock = false
 function onWheel(e: WheelEvent) {
-  if (translation.selecting || translation.configOpen || translationJobs.open || thumbnailsOpen.value || bookmarksOpen.value || jumpOpen.value || helpOpen.value || settingsOpen.value) return
+  if (translation.selecting || translation.configOpen || translation.glossaryOpen || translationJobs.open || thumbnailsOpen.value || bookmarksOpen.value || jumpOpen.value || helpOpen.value || settingsOpen.value) return
   if (isWebtoon.value) return // 滚动模式交给原生滚动
   if (Math.abs(e.deltaY) < 8) return
   if (wheelLock) return
@@ -365,6 +384,8 @@ function onWheel(e: WheelEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onKey)
+  window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', onWindowBlur)
   if (!sessionStorage.getItem('mangareader.readerHintSeen')) {
     introHint.value = true
     sessionStorage.setItem('mangareader.readerHintSeen', '1')
@@ -381,6 +402,8 @@ onBeforeUnmount(() => {
   readingSessionGeneration++
   if (readingSessionId) void lib.finishReadingSession(readingSessionId, position.value)
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('blur', onWindowBlur)
   clearTimeout(hideTimer)
   clearTimeout(introTimer)
   clearTimeout(saveTimer)
@@ -411,7 +434,7 @@ onBeforeUnmount(() => {
       ref="readerStage"
       class="reader-stage absolute inset-0 z-0"
       :class="{ 'has-translation-panel': translation.enabled && translation.sidebarOpen }"
-      :style="{ filter: `brightness(${settings.brightness}) sepia(${settings.warmth})` }"
+      :style="{ filter: stageFilter }"
     >
       <component
         v-if="isSupported"
@@ -422,10 +445,12 @@ onBeforeUnmount(() => {
         :files="files"
         :initial-page="initialPage"
         :translation="translation.layer"
+        :loupe-active="loupeActive"
         @progress="onProgress"
         @ui-state="onUiState"
         @translation-select="translation.select"
         @translation-region="translation.translateRegion"
+        @translation-typeset-move="translation.updateTypesetting($event.pageIndex, $event.blockId, { layoutRect: $event.layoutRect })"
       />
       <div v-else class="grid h-full place-items-center px-6 text-center">
         <div>
@@ -504,11 +529,14 @@ onBeforeUnmount(() => {
       >
         <ReaderControlDock
           :state="readerUi"
+          :loupe-active="loupeActive"
+          :supports-loupe="comic.format === 'images'"
           @zoom="zoom"
           @toggle-read-mode="toggleReadMode"
           @set-mode="setMode"
           @set-dir="setDir"
           @cycle-fit="cycleFit"
+          @toggle-loupe="loupePinned = !loupePinned"
         />
       </div>
     </Transition>
@@ -526,19 +554,21 @@ onBeforeUnmount(() => {
     <TranslationPanel v-if="translation.enabled && translation.sidebarOpen" :page-index="translation.currentPage" :records="translation.visibleRecords"
       :busy="translation.busy" :busy-page="translation.busyPage" :phase="translation.phase" :error="translation.error" :notice="translation.notice" :ready="translation.settings.ready"
       :active-id="translation.layer.activeId" v-model:source-language="translation.sourceLanguage" v-model:target-language="translation.targetLanguage"
-      :display-mode="translation.displayMode" :edits="translation.edits" :exporting="typesettingExport.exporting" :export-status="typesettingExport.exportStatus"
-      @display-mode="translation.setDisplayMode" @geometry="translation.prepareTypesetting(true)" @edit-typesetting="translation.updateTypesetting"
+      :display-mode="translation.displayMode" :edits="translation.edits" :exporting="typesettingExport.exporting" :export-status="typesettingExport.exportStatus" :prefetching="translation.prefetching" :prefetch-page="translation.prefetchPage" :editing-typeset="translation.editingTypeset" :glossary-count="translation.glossaryCount"
+      @display-mode="translation.setDisplayMode" @geometry="translation.prepareTypesetting(true)" @edit-typesetting="translation.updateTypesetting" @peek-original="translation.setPeekingOriginal" @toggle-edit-typeset="translation.toggleEditingTypeset" @glossary="translation.glossaryOpen = true"
       @export-page="typesettingExport.start('png')" @export-book="typesettingExport.start('cbz')" @cancel-export="typesettingExport.cancel"
       @close="translation.sidebarOpen = false" @settings="translation.configOpen = true" @translate="translation.translatePage" @region="translation.startSelection"
       @cancel="translation.cancel" @retry="translation.retry" @clear="translation.clearCache" @locate="locateTranslation" @correct="translation.correctSource" @batch="batchTranslation" />
     <div v-if="translation.enabled && !translation.sidebarOpen && !translation.selecting" class="translation-mini-dock" @wheel.stop>
       <button type="button" class="comic-btn" @click="translation.sidebarOpen = true"><Icon name="languages" :size="16" />显示译文</button>
+      <button v-if="translation.displayMode === 'typeset'" type="button" class="comic-btn" title="按住对比原图（Alt）" @pointerdown="translation.setPeekingOriginal(true)" @pointerup="translation.setPeekingOriginal(false)" @pointerleave="translation.setPeekingOriginal(false)" @pointercancel="translation.setPeekingOriginal(false)"><Icon name="eye" :size="16" />原图</button>
       <button type="button" class="comic-btn" :disabled="translation.busy" @click="translation.startSelection"><Icon name="scan-line" :size="16" />框选</button>
     </div>
     <div v-if="translation.selecting" class="translation-selection-hint" role="status" @wheel.stop>拖拽框选需要翻译的文字 <button type="button" class="translation-link" @click="translation.selecting = false; translation.sidebarOpen = true">取消 · Esc</button></div>
     <TranslationCard v-if="translation.active" :key="`${translation.active.pageIndex}:${translation.active.block.id}`" :active="translation.active" :busy="translation.busy"
       @close="translation.closeCard" @correct="translation.correctSource(translation.active!.pageIndex, translation.active!.block.id, $event)" />
     <TranslationSettingsDialog v-model="translation.configOpen" :source-language="translation.sourceLanguage" />
+    <GlossaryDialog v-model="translation.glossaryOpen" :comic="comic" @updated="translation.refreshGlossaryState" />
 
     <!-- 快捷键速查 (? 唤出) -->
     <Transition name="view">
@@ -560,10 +590,12 @@ onBeforeUnmount(() => {
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">单页 / 双页</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">1</kbd><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">2</kbd></li>
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">方向 左→右 / 右→左</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">L</kbd><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">R</kbd></li>
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">适应 宽/高/原大</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">F</kbd></li>
+            <li v-if="comic.format === 'images'" class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">局部放大镜（按住）</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">Z</kbd></li>
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">切换全屏</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">Ctrl ⇧ F</kbd></li>
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">显示/隐藏菜单</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">H</kbd></li>
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">添加书签</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">B</kbd></li>
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">翻译模式</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">T</kbd></li>
+            <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">嵌字时对比原图（按住）</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">Alt</kbd></li>
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">本帮助</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">?</kbd></li>
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">返回书架</span><kbd class="rounded bg-[color:var(--wash)] px-1.5 py-0.5 text-xs font-semibold">Esc</kbd></li>
             <li class="flex justify-between gap-3"><span class="text-[color:var(--text-dim)]">触屏翻页</span><span class="text-xs">滑动 / 点按左右</span></li>

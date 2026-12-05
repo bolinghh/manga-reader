@@ -2,7 +2,7 @@
 import type { ReaderUiState } from '../types'
 import Icon from './Icon.vue'
 
-defineProps<{ state: ReaderUiState }>()
+defineProps<{ state: ReaderUiState; loupeActive?: boolean; supportsLoupe?: boolean }>()
 
 const emit = defineEmits<{
   (e: 'zoom', delta: number): void
@@ -10,6 +10,7 @@ const emit = defineEmits<{
   (e: 'set-mode', mode: 'single' | 'double'): void
   (e: 'set-dir', dir: 'ltr' | 'rtl'): void
   (e: 'cycle-fit'): void
+  (e: 'toggle-loupe'): void
 }>()
 
 const fitLabel = (fit: ReaderUiState['fit']) =>
@@ -25,6 +26,17 @@ const fitLabel = (fit: ReaderUiState['fit']) =>
       <span class="min-w-[52px] text-center text-xs font-semibold tabular-nums text-[color:var(--text)]">{{ Math.round(state.zoom * 100) }}%</span>
       <button class="dock-icon-button" title="放大" aria-label="放大" @click="emit('zoom', 0.2)">
         <Icon name="plus" :size="17" />
+      </button>
+      <button
+        v-if="supportsLoupe"
+        class="dock-icon-button"
+        :class="loupeActive ? 'is-active' : ''"
+        title="局部放大镜（按住 Z 临时开启）"
+        aria-label="局部放大镜"
+        :aria-pressed="!!loupeActive"
+        @click="emit('toggle-loupe')"
+      >
+        <Icon name="zoom-in" :size="17" />
       </button>
     </div>
 

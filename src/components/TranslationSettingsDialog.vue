@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { translationProviders, useTranslationSettings } from '../stores/translation'
+import { translationProviders, useTranslationSettings, providerCredentialKey } from '../stores/translation'
+import { getStoredCredential } from '../services/credentials'
 import { checkLocalOCR, manageOptionalPack, prepareLocalOCR, translateBlocks } from '../services/translation'
 import { isTauri } from '@tauri-apps/api/core'
 import { validateTranslationConfig } from '../services/translationProviders'
@@ -12,10 +13,12 @@ const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
 const settings = useTranslationSettings()
 const open = ref(props.modelValue), dialog = ref<HTMLElement>()
 const endpoint = ref(''), model = ref(''), apiKey = ref(''), indexEndpoint = ref(''), indexModel = ref(''), indexApiKey = ref(''), jsonMode = ref(true), error = ref('')
-const provider = ref<TranslationConfig['provider']>('mymemory'), ocrEndpoint = ref(''), secretId = ref(''), region = ref('ap-guangzhou'), email = ref('')
+const provider = ref<TranslationConfig['provider']>('mymemory'), ocrEndpoint = ref(''), secretId = ref(''), region = ref('ap-guangzhou'), email = ref(''), rememberCredentials = ref(false)
 const checking = ref(false), ocrStatus = ref('')
 const optionalPacks = ref<Record<string, OptionalPackStatus>>({}), packBusy = ref<Record<string, boolean>>({}), packError = ref('')
 const enableCtd = ref(true), enableLama = ref(true)
+const executionProvider = ref<'auto' | 'gpu' | 'cpu'>('auto')
+const gpuHint = ref('')
 let packController: AbortController | null = null
 const packList = computed(() => [
   optionalPacks.value.ctd || { id: 'ctd' as const, name: '漫画文字检测器 (CTD)', description: '提升竖排、手写体、拟声词及无边框文字的检测召回率，并提供像素级文字掩码。', bytes: 94_669_756, installed: false, state: 'not_installed' as const, stage: '未检测（约 90 MB）', downloadedBytes: 0, totalBytes: 94_669_756 },
@@ -29,10 +32,18 @@ let checkController: AbortController | null = null
 const overlay = useOverlayFocus(open, dialog)
 watch(() => props.modelValue, (value) => {
   open.value = value
-  if (value) { provider.value = settings.provider; ocrEndpoint.value = settings.ocrEndpoint; endpoint.value = settings.endpoint; model.value = settings.model; apiKey.value = settings.apiKey; indexEndpoint.value = settings.indexEndpoint; indexModel.value = settings.indexModel; indexApiKey.value = settings.indexApiKey; jsonMode.value = settings.jsonMode; secretId.value = settings.secretId; region.value = settings.region; email.value = settings.email; enableCtd.value = settings.ocrDetector !== 'rapidocr'; enableLama.value = settings.ocrInpainter !== 'telea'; error.value = ''; ocrStatus.value = ''; testStatus.value = ''; packError.value = ''; packBusy.value = {} }
+  if (value) { provider.value = settings.provider; ocrEndpoint.value = settings.ocrEndpoint; endpoint.value = settings.endpoint; model.value = settings.model; apiKey.value = settings.apiKey; indexEndpoint.value = settings.indexEndpoint; indexModel.value = settings.indexModel; indexApiKey.value = settings.indexApiKey; jsonMode.value = settings.jsonMode; secretId.value = settings.secretId; region.value = settings.region; email.value = settings.email; rememberCredentials.value = settings.rememberCredentials; enableCtd.value = settings.ocrDetector !== 'rapidocr'; enableLama.value = settings.ocrInpainter !== 'telea'; executionProvider.value = settings.ocrExecutionProvider; error.value = ''; ocrStatus.value = ''; testStatus.value = ''; packError.value = ''; packBusy.value = {} }
 }, { immediate: true })
 function close() { checkController?.abort(); testController?.abort(); packController?.abort(); checkController = null; packController = null; preparing.value = false; checking.value = false; testing.value = false; packBusy.value = {}; emit('update:modelValue', false) }
-function changeProvider(event: Event) { provider.value = (event.target as HTMLSelectElement).value as TranslationConfig['provider']; apiKey.value = ''; error.value = ''; testStatus.value = '' }
+async function changeProvider(event: Event) {
+  const next = (event.target as HTMLSelectElement).value as TranslationConfig['provider']
+  provider.value = next; apiKey.value = ''; error.value = ''; testStatus.value = ''
+  if (native && rememberCredentials.value) {
+    if (next === 'indextranslate' && !indexApiKey.value) indexApiKey.value = await getStoredCredential('indextranslate')
+    else if (next === 'mymemory' && !email.value) email.value = await getStoredCredential('mymemory-email')
+    else if (next !== 'indextranslate' && next !== 'mymemory') apiKey.value = await getStoredCredential(providerCredentialKey(next))
+  }
+}
 async function checkOCR() {
   checkController?.abort()
   const control = new AbortController(); checkController = control
@@ -41,12 +52,14 @@ async function checkOCR() {
   try {
     const health = await checkLocalOCR(ocrEndpoint.value, control.signal)
     if (health.optionalPacks) optionalPacks.value = health.optionalPacks
+    if (health.gpuAvailable && health.gpuProvider) gpuHint.value = `已检测到 GPU 加速：${health.gpuProvider}`
+    else if (health.availableProviders) gpuHint.value = '当前仅 CPU 推理；Windows 可运行 ocr/setup-directml.cmd 启用 DirectML GPU 加速'
     const state = health.models?.[modelNames[props.sourceLanguage]]
     if (open.value && checkController === control) ocrStatus.value = `本地 OCR 已连接。${state?.stage || '可点击准备所选语言模型。'}`
   } catch (cause) { if (open.value && checkController === control) ocrStatus.value = native ? `OCR 未就绪：${cause instanceof Error ? cause.message : String(cause)}。可重试启动。` : '未连接到本机 OCR。浏览器模式请先运行 ocr/start-ocr.cmd；开发环境首次使用需运行 setup-ocr.cmd。' }
   finally { window.clearTimeout(timeout); if (checkController === control) checking.value = false }
 }
-function draftConfig(): TranslationConfig { return { provider: provider.value, ocrEndpoint: ocrEndpoint.value, ocrDetector: enableCtd.value ? 'auto' : 'rapidocr', ocrInpainter: enableLama.value ? 'auto' : 'telea', endpoint: provider.value === 'indextranslate' ? indexEndpoint.value : endpoint.value, model: provider.value === 'indextranslate' ? indexModel.value : model.value, apiKey: provider.value === 'indextranslate' ? indexApiKey.value : apiKey.value, secretId: secretId.value, region: region.value, email: email.value, jsonMode: jsonMode.value, sourceLanguage: props.sourceLanguage === 'auto' ? 'ja' : props.sourceLanguage, targetLanguage: 'zh-Hans', readingDirection: 'rtl' } }
+function draftConfig(): TranslationConfig { return { provider: provider.value, ocrEndpoint: ocrEndpoint.value, ocrDetector: enableCtd.value ? 'auto' : 'rapidocr', ocrInpainter: enableLama.value ? 'auto' : 'telea', ocrExecutionProvider: executionProvider.value, endpoint: provider.value === 'indextranslate' ? indexEndpoint.value : endpoint.value, model: provider.value === 'indextranslate' ? indexModel.value : model.value, apiKey: provider.value === 'indextranslate' ? indexApiKey.value : apiKey.value, secretId: secretId.value, region: region.value, email: email.value, jsonMode: jsonMode.value, sourceLanguage: props.sourceLanguage === 'auto' ? 'ja' : props.sourceLanguage, targetLanguage: 'zh-Hans', readingDirection: 'rtl' } }
 async function onOptionalToggle(event: Event) {
   if (!(event.target as HTMLDetailsElement).open || Object.keys(optionalPacks.value).length) return
   const control = new AbortController()
@@ -65,6 +78,8 @@ async function downloadOptional(pack: 'ctd' | 'lama') {
   try {
     const health = await checkLocalOCR(ocrEndpoint.value, control.signal)
     if (health.optionalPacks) optionalPacks.value = health.optionalPacks
+    if (health.gpuAvailable && health.gpuProvider) gpuHint.value = `已检测到 GPU 加速：${health.gpuProvider}`
+    else if (health.availableProviders) gpuHint.value = '当前仅 CPU 推理；Windows 可运行 ocr/setup-directml.cmd 启用 DirectML GPU 加速'
     if (!health.optionalEnhancements) throw new Error('请重启更新后的 OCR 服务后再下载可选模型。')
     await manageOptionalPack(ocrEndpoint.value, pack, 'download', control.signal)
     for (let attempt = 0; attempt < 600; attempt++) {
@@ -133,11 +148,12 @@ async function testTranslation() {
   finally { if (testController === control) testing.value = false }
 }
 onBeforeUnmount(() => { checkController?.abort(); testController?.abort(); packController?.abort() })
-function save() {
+async function save() {
   try {
     validateTranslationConfig(draftConfig())
-    settings.provider = provider.value; settings.ocrEndpoint = ocrEndpoint.value.trim(); settings.ocrDetector = enableCtd.value ? 'auto' : 'rapidocr'; settings.ocrInpainter = enableLama.value ? 'auto' : 'telea'; settings.secretId = secretId.value.trim(); settings.region = region.value.trim(); settings.email = email.value.trim()
-    settings.endpoint = endpoint.value.trim(); settings.model = model.value.trim(); settings.apiKey = apiKey.value.trim(); settings.indexEndpoint = indexEndpoint.value.trim(); settings.indexModel = indexModel.value.trim(); settings.indexApiKey = indexApiKey.value.trim(); settings.jsonMode = jsonMode.value
+    settings.provider = provider.value; settings.ocrEndpoint = ocrEndpoint.value.trim(); settings.ocrDetector = enableCtd.value ? 'auto' : 'rapidocr'; settings.ocrInpainter = enableLama.value ? 'auto' : 'telea'; settings.ocrExecutionProvider = executionProvider.value; settings.secretId = secretId.value.trim(); settings.region = region.value.trim(); settings.email = email.value.trim()
+    settings.endpoint = endpoint.value.trim(); settings.model = model.value.trim(); settings.apiKey = apiKey.value.trim(); settings.indexEndpoint = indexEndpoint.value.trim(); settings.indexModel = indexModel.value.trim(); settings.indexApiKey = indexApiKey.value.trim(); settings.jsonMode = jsonMode.value; settings.rememberCredentials = rememberCredentials.value
+    try { await settings.persistCredentials() } catch (cause) { error.value = cause instanceof Error ? cause.message : '无法保存系统凭据。'; return }
     close()
   } catch (cause) { error.value = (cause as Error).message }
 }
@@ -157,6 +173,13 @@ function save() {
           <div class="translation-row flex-wrap"><button type="button" class="comic-btn" :disabled="checking || preparing" @click="checkOCR">{{ checking ? '检测中…' : '检测 OCR' }}</button><button v-if="native" type="button" class="comic-btn" :disabled="checking || preparing" @click="startOCR">启动 OCR</button><button type="button" class="comic-btn" :disabled="checking || preparing" @click="prepareModel">{{ preparing ? '模型准备中…' : '准备所选语言模型' }}</button></div>
           <p class="translation-muted">{{ native ? '桌面版已内置 OCR，首次识别时自动启动。日语、英语和简体中文模型无需下载；其他语言首次使用时联网准备。' : '浏览器模式需启动独立的本机 OCR 服务。' }}自动模式使用日语模型；OCR 离线可用，文字翻译仍取决于所选服务。</p>
           <p v-if="ocrStatus" class="translation-muted" role="status">{{ ocrStatus }}</p>
+          <p v-if="gpuHint" class="translation-muted text-xs" role="status">{{ gpuHint }}</p>
+          <label for="translation-ocr-device">OCR 推理设备</label>
+          <select id="translation-ocr-device" v-model="executionProvider" class="translation-input">
+            <option value="auto">自动（优先 GPU / DirectML，不可用时回退 CPU）</option>
+            <option value="gpu">优先 GPU 加速</option>
+            <option value="cpu">仅 CPU</option>
+          </select>
           <details class="translation-original" @toggle="onOptionalToggle">
             <summary>可选增强模型（按需下载）</summary>
             <p class="translation-muted mt-2">默认安装包不含下列模型；按需下载后可在本机 CPU 上增强复杂漫画检测与去字嵌字，随时可删除。</p>
@@ -192,8 +215,8 @@ function save() {
             <input id="translation-index-model" v-model="indexModel" class="translation-input" placeholder="Index-Translate-35B-A3B" autocomplete="off" required />
             <p class="translation-muted">默认连接官方免费接口，无需密钥；本地部署可填写本机服务地址及对应模型名称。</p>
             <label for="translation-index-key">API 密钥 <span class="translation-muted">（服务无需认证时可留空）</span></label>
-            <input id="translation-index-key" v-model="indexApiKey" type="password" class="translation-input" placeholder="仅保留在本次会话" autocomplete="off" spellcheck="false" />
-            <p class="translation-muted">密钥仅保留在本次会话，重新启动后需再次填写。</p>
+            <input id="translation-index-key" v-model="indexApiKey" type="password" class="translation-input" :placeholder="native && rememberCredentials ? '保存在本机系统凭据管理器' : '仅保留在本次会话'" autocomplete="off" spellcheck="false" />
+            <p class="translation-muted">{{ native && rememberCredentials ? '密钥将加密保存在本机系统凭据管理器中，重启后自动加载。' : '密钥仅保留在本次会话，重新启动后需再次填写。' }}</p>
           </template>
           <template v-if="provider === 'tencent'">
             <label for="translation-secret-id">SecretId</label><input id="translation-secret-id" v-model="secretId" class="translation-input" autocomplete="off" required />
@@ -201,10 +224,14 @@ function save() {
           </template>
           <template v-if="provider !== 'mymemory' && provider !== 'indextranslate'">
             <label for="translation-key">{{ provider === 'tencent' ? 'SecretKey' : 'API 密钥' }} <span v-if="provider === 'compatible' || provider === 'libretranslate'" class="translation-muted">（服务无需认证时可留空）</span></label>
-            <input id="translation-key" v-model="apiKey" type="password" class="translation-input" placeholder="仅保留在本次会话" autocomplete="off" spellcheck="false" :required="provider === 'deepl' || provider === 'tencent'" />
+            <input id="translation-key" v-model="apiKey" type="password" class="translation-input" :placeholder="native && rememberCredentials ? '保存在本机系统凭据管理器' : '仅保留在本次会话'" autocomplete="off" spellcheck="false" :required="provider === 'deepl' || provider === 'tencent'" />
             <p class="translation-muted">密钥仅保留在本次会话，重新启动后需再次填写。</p>
           </template>
-          <details v-if="provider === 'mymemory'" class="translation-original"><summary>可选：提高每日额度</summary><label for="translation-email" class="translation-muted">联系邮箱</label><input id="translation-email" v-model="email" type="email" class="translation-input mt-2" autocomplete="off" /><p class="translation-muted mt-2">填写后会将邮箱发送给 MyMemory，用于联系及提高额度；可留空，仅保留在本次会话。</p></details>
+          <details v-if="provider === 'mymemory'" class="translation-original"><summary>可选：提高每日额度</summary><label for="translation-email" class="translation-muted">联系邮箱</label><input id="translation-email" v-model="email" type="email" class="translation-input mt-2" autocomplete="off" /><p class="translation-muted mt-2">填写后会将邮箱发送给 MyMemory，用于联系及提高额度；可留空。</p></details>
+          <label v-if="native" class="translation-row text-sm mt-1">
+            <input v-model="rememberCredentials" type="checkbox" />
+            <span>在本机系统凭据管理器中安全记住密钥（重启后无需重填）</span>
+          </label>
           <details v-if="provider === 'compatible'" class="translation-original">
             <summary>兼容性选项</summary>
             <label class="translation-row mt-2"><input v-model="jsonMode" type="checkbox" />请求 JSON 模式</label>

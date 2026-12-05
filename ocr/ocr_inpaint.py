@@ -3,40 +3,39 @@ import threading
 import cv2
 import numpy as np
 import ocr_models
+import ocr_providers
 
 _LAMA_LOCK = threading.Lock()
 _LAMA_SESSION = None
 _LAMA_PATH = None
+_LAMA_MODE = None
 
 
 def unload_lama_session():
-    global _LAMA_SESSION, _LAMA_PATH
+    global _LAMA_SESSION, _LAMA_PATH, _LAMA_MODE
     with _LAMA_LOCK:
         _LAMA_SESSION = None
         _LAMA_PATH = None
+        _LAMA_MODE = None
 
 
 ocr_models.register_unload_callback("lama", unload_lama_session)
 
 
-def get_lama_session():
-    global _LAMA_SESSION, _LAMA_PATH
+def get_lama_session(execution_provider="auto"):
+    global _LAMA_SESSION, _LAMA_PATH, _LAMA_MODE
     if not ocr_models.is_pack_installed("lama"):
         return None
     target = str(ocr_models.pack_path("lama"))
+    mode = execution_provider if execution_provider in ("auto", "gpu", "cpu") else "auto"
     with _LAMA_LOCK:
-        if _LAMA_SESSION is not None and _LAMA_PATH == target:
+        if _LAMA_SESSION is not None and _LAMA_PATH == target and _LAMA_MODE == mode:
             return _LAMA_SESSION
         if not ocr_models.verify_pack_sha256("lama"):
             return None
-        import onnxruntime as ort
-
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2
-        opts.inter_op_num_threads = 1
-        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        _LAMA_SESSION = ort.InferenceSession(target, sess_options=opts, providers=["CPUExecutionProvider"])
+        _LAMA_SESSION, _ = ocr_providers.create_ort_session(target, mode=mode, intra_threads=2, inter_threads=1)
         _LAMA_PATH = target
+        _LAMA_MODE = mode
         return _LAMA_SESSION
 
 

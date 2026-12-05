@@ -10,6 +10,25 @@ export interface TypesettingEdit {
   key: string; comicId: string; recordKey: string; pageIndex: number; blockId: string; source: string
   translation?: string; eraseRect?: TranslationRect; layoutRect?: TranslationRect; fontSize?: number; skip?: boolean
   direction?: 'auto' | 'h' | 'v'; bgColor?: string; fgColor?: string
+  fontFamily?: string; fontWeight?: 'normal' | 'bold'; strokeColor?: string; strokeWidth?: number; lineHeight?: number
+}
+
+export interface GlossaryEntry {
+  source: string
+  target: string
+  note?: string
+}
+
+export interface GlossaryRecord {
+  scopeKey: string
+  label: string
+  entries: GlossaryEntry[]
+  updatedAt: number
+}
+
+export interface TranslationContext {
+  glossary?: GlossaryEntry[]
+  previousPages?: { source: string; translation: string }[]
 }
 
 export interface TranslationBlock {
@@ -38,6 +57,7 @@ export interface TranslationConfig {
   ocrEndpoint: string
   ocrDetector?: 'auto' | 'rapidocr' | 'ctd'
   ocrInpainter?: 'auto' | 'telea' | 'lama'
+  ocrExecutionProvider?: 'auto' | 'gpu' | 'cpu'
   endpoint: string
   model: string
   apiKey: string
@@ -82,4 +102,7 @@ export interface TranslationLayerState {
   displayMode?: 'point' | 'typeset'
   edits?: Record<number, Record<string, TypesettingEdit>>
   targetLanguage?: string
+  peekingOriginal?: boolean
+  editingTypeset?: boolean
+  defaultFontFamily?: string
 }

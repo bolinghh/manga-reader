@@ -24,6 +24,7 @@ const emit = defineEmits<{
   (e: 'ui-state', state: ReaderUiState): void
   (e: 'translation-select', value: TranslationActivation): void
   (e: 'translation-region', value: TranslationSelection): void
+  (e: 'translation-typeset-move', value: { pageIndex: number; blockId: string; layoutRect: TranslationRect }): void
 }>()
 const lib = useLibrary()
 
@@ -923,14 +924,14 @@ defineExpose({ next, prev, goTo, zoom, toggleReadMode, setMode, setDir, cycleFit
           ref="canvasL"
           class="block border border-white/10 shadow-2xl"
         />
-        <TranslationLayer v-if="displayedPages.get(0) === idx && !loading" :page-index="idx" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" />
+        <TranslationLayer v-if="displayedPages.get(0) === idx && !loading" :page-index="idx" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" @typeset-move="emit('translation-typeset-move', $event)" />
         </div>
         <div v-if="mode === 'double' && !(spreadOffset === 1 && idx === 0) && idx + 1 < total" class="relative shrink-0" :style="{ transform: `translate(${tx}px, ${ty}px) scale(${scale}) rotate(${rotation}deg)`, transition: dragging ? 'none' : 'transform .25s cubic-bezier(.16,1,.3,1)' }">
         <canvas
           ref="canvasR"
           class="block border border-white/10 shadow-2xl"
         />
-        <TranslationLayer v-if="displayedPages.get(1) === idx + 1" :page-index="idx + 1" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" />
+        <TranslationLayer v-if="displayedPages.get(1) === idx + 1" :page-index="idx + 1" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" @typeset-move="emit('translation-typeset-move', $event)" />
         </div>
       </div>
     </div>
@@ -952,7 +953,7 @@ defineExpose({ next, prev, goTo, zoom, toggleReadMode, setMode, setDir, cycleFit
             class="webtoon-img block border border-white/10 shadow-lg"
             draggable="false"
           />
-          <TranslationLayer v-if="rendered.has(pageIndex)" :page-index="pageIndex" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" />
+          <TranslationLayer v-if="rendered.has(pageIndex)" :page-index="pageIndex" :state="translation" :rotation="rotation" @select="emit('translation-select', $event)" @region="emit('translation-region', $event)" @typeset-move="emit('translation-typeset-move', $event)" />
           </div>
           <div v-if="loadingPage.has(pageIndex)" class="absolute inset-0 grid place-items-center text-xs text-[color:var(--text-dim)]">渲染中…</div>
         </div>

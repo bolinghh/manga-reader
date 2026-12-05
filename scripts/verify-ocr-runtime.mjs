@@ -8,7 +8,7 @@ if (!existsSync(manifest)) throw new Error('OCR release runtime missing. Run npm
 const value = JSON.parse(readFileSync(manifest, 'utf8'))
 if (value.protocolVersion !== 2 || !value.files.length) throw new Error('OCR release manifest is invalid.')
 const source=createHash('sha256')
-for(const name of ['ocr_server.py','ocr_layout.py','ocr_panels.py','ocr_preprocess.py','ocr_typesetting.py','ocr_models.py','ocr_ctd.py','ocr_inpaint.py','tencent_bridge.py','requirements-build.lock','mangareader-ocr.spec','models-manifest.json','MODEL-LICENSE.txt','build_ocr.py']){
+for(const name of ['ocr_server.py','ocr_layout.py','ocr_panels.py','ocr_preprocess.py','ocr_typesetting.py','ocr_models.py','ocr_providers.py','ocr_ctd.py','ocr_inpaint.py','tencent_bridge.py','requirements-build.lock','mangareader-ocr.spec','models-manifest.json','MODEL-LICENSE.txt','build_ocr.py']){
   source.update(name+'\0');source.update(readFileSync(fileURLToPath(new URL('../ocr/'+name,import.meta.url))))
 }
 if(source.digest('hex')!==value.sourceFingerprint)throw new Error('OCR source changed. Rebuild with npm run build:ocr before packaging.')

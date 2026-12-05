@@ -136,7 +136,7 @@ describe('library navigation and series', () => {
 
   it('restores focus to the management trigger after closing a dialog opened from its menu', async () => {
     const { lib, wrapper } = mountLibrary()
-    const statsMock = vi.spyOn(lib, 'readingStats').mockResolvedValue({ totalMs: 0, sessionCount: 0, pagesTurned: 0, comicsTouched: 0, streakDays: 0, weekMs: 0, weekSessions: 0, daily: [] })
+    const statsMock = vi.spyOn(lib, 'readingStats').mockResolvedValue({ totalMs: 0, sessionCount: 0, avgSessionMs: 0, pagesTurned: 0, comicsTouched: 0, streakDays: 0, weekMs: 0, weekSessions: 0, daily: [], heatmap: [], topComics: [] })
     document.body.appendChild(wrapper.element)
     const trigger = wrapper.get('[aria-label="书库管理"]')
     ;(trigger.element as HTMLButtonElement).focus()

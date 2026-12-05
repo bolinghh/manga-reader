@@ -1,6 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MangaReader",
+  "productName": "Manga Reader",
+  "mainBinaryName": "Manga Reader",
   "version": "0.1.0",
   "identifier": "com.mangareader.reader",
   "build": {
@@ -13,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MangaReader 漫画阅读器",
+        "title": "Manga Reader 漫画阅读器",
         "width": 1200,
         "height": 800,
         "minWidth": 768,
@@ -36,13 +37,14 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "Manga Reader",
     "targets": ["nsis"],
-    "resources": {"../ocr/ocr_server.py": "ocr/ocr_server.py", "../ocr/ocr_layout.py": "ocr/ocr_layout.py", "../ocr/ocr_panels.py": "ocr/ocr_panels.py", "../ocr/ocr_preprocess.py": "ocr/ocr_preprocess.py", "../ocr/ocr_models.py": "ocr/ocr_models.py", "../ocr/ocr_ctd.py": "ocr/ocr_ctd.py", "../ocr/ocr_inpaint.py": "ocr/ocr_inpaint.py", "../ocr/tencent_bridge.py": "ocr/tencent_bridge.py", "../ocr/requirements.txt": "ocr/requirements.txt", "../ocr/setup-ocr.cmd": "ocr/setup-ocr.cmd", "../ocr/start-ocr.cmd": "ocr/start-ocr.cmd", "../ocr/ocr_typesetting.py": "ocr/ocr_typesetting.py", "../dist-desktop/ocr-runtime/": "ocr-runtime/"},
+    "resources": {"../ocr/ocr_server.py": "ocr/ocr_server.py", "../ocr/ocr_layout.py": "ocr/ocr_layout.py", "../ocr/ocr_panels.py": "ocr/ocr_panels.py", "../ocr/ocr_preprocess.py": "ocr/ocr_preprocess.py", "../ocr/ocr_models.py": "ocr/ocr_models.py", "../ocr/ocr_providers.py": "ocr/ocr_providers.py", "../ocr/ocr_ctd.py": "ocr/ocr_ctd.py", "../ocr/ocr_inpaint.py": "ocr/ocr_inpaint.py", "../ocr/tencent_bridge.py": "ocr/tencent_bridge.py", "../ocr/requirements.txt": "ocr/requirements.txt", "../ocr/setup-ocr.cmd": "ocr/setup-ocr.cmd", "../ocr/setup-directml.cmd": "ocr/setup-directml.cmd", "../ocr/start-ocr.cmd": "ocr/start-ocr.cmd", "../ocr/ocr_typesetting.py": "ocr/ocr_typesetting.py", "../dist-desktop/ocr-runtime/": "ocr-runtime/"},
     "fileAssociations": [
       {
-        "ext": ["pdf", "cbz", "zip", "cbr", "rar"],
-        "name": "MangaReader 漫画阅读器",
-        "description": "MangaReader 漫画阅读器",
+        "ext": ["pdf", "cbz", "zip", "cbr", "rar", "cb7", "7z"],
+        "name": "Manga Reader 漫画阅读器",
+        "description": "Manga Reader 漫画阅读器",
         "role": "Viewer"
       }
     ],

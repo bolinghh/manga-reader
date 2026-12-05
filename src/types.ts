@@ -44,6 +44,9 @@ export interface Comic {
   favorite?: boolean
   /** User-controlled series. When absent, the title-based grouping fallback is used. */
   series?: string
+  author?: string
+  summary?: string
+  language?: string
   pageMode?: 'single' | 'double' // 单页/双页阅读模式, 按漫画记忆
   pageDir?: 'ltr' | 'rtl' // 双页铺开方向: ltr 从左往右, rtl 从右往左(漫画), 按漫画记忆
   readMode?: 'page' | 'webtoon' // 阅读方式: page 翻页(单/双页), webtoon 竖向连续滚动(条漫)
