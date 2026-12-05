@@ -10,8 +10,12 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "check": "vue-tsc -b",
+    "build:ocr": "node scripts/build-ocr.mjs",
+    "prepare:desktop": "node scripts/verify-ocr-runtime.mjs",
     "test": "vitest",
     "test:run": "vitest run",
+    "verify": "node scripts/verify.mjs",
+    "verify:all": "node scripts/verify.mjs --all",
     "tauri": "tauri"
   },
   "dependencies": {

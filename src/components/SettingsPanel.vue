@@ -57,7 +57,6 @@ watch(
       >
         <header class="flex items-start justify-between border-b border-[color:var(--line)] px-6 py-5">
           <div>
-            <p class="section-kicker">PRINT ADJUSTMENT / FORM 01</p>
             <h2 id="settings-title" class="mt-1 text-xl font-bold tracking-tight text-[color:var(--text)]">阅读设置</h2>
           </div>
           <button class="icon-button" title="关闭" aria-label="关闭阅读设置" @click="close">
@@ -67,7 +66,7 @@ watch(
 
         <div class="flex-1 space-y-7 overflow-y-auto px-6 py-6">
           <section aria-labelledby="view-settings-heading">
-            <h3 id="view-settings-heading" class="mb-3 text-xs font-bold uppercase tracking-[0.1em] text-[color:var(--text-dim)]"><span class="settings-section-number">01</span>观看效果</h3>
+            <h3 id="view-settings-heading" class="mb-3 text-xs font-bold uppercase tracking-[0.1em] text-[color:var(--text-dim)]">观看效果</h3>
             <div class="panel-section">
               <div class="panel-row">
                 <label class="panel-row__label" for="reader-brightness">亮度</label>
@@ -101,7 +100,7 @@ watch(
           </section>
 
           <section aria-labelledby="image-settings-heading">
-            <h3 id="image-settings-heading" class="mb-3 text-xs font-bold uppercase tracking-[0.1em] text-[color:var(--text-dim)]"><span class="settings-section-number">02</span>图像增强</h3>
+            <h3 id="image-settings-heading" class="mb-3 text-xs font-bold uppercase tracking-[0.1em] text-[color:var(--text-dim)]">图像增强</h3>
             <div class="panel-section">
               <div class="panel-row items-start">
                 <div class="min-w-0 pr-3">
@@ -147,7 +146,7 @@ watch(
           </section>
 
           <section aria-labelledby="layout-settings-heading">
-            <h3 id="layout-settings-heading" class="mb-3 text-xs font-bold uppercase tracking-[0.1em] text-[color:var(--text-dim)]"><span class="settings-section-number">03</span>页面校正</h3>
+            <h3 id="layout-settings-heading" class="mb-3 text-xs font-bold uppercase tracking-[0.1em] text-[color:var(--text-dim)]">页面校正</h3>
             <div class="panel-section">
               <div class="panel-row">
                 <div><span class="panel-row__label">封面单页偏移</span><p class="mt-1 text-xs text-[color:var(--text-dim)]">双页模式先单独显示封面，再从第 2 页配对。</p></div>

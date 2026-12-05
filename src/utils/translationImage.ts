@@ -25,7 +25,9 @@ export function encodeTranslationFrame(image: CanvasImageSource, width: number, 
   const rect = normalizeRect(region || { x: 0, y: 0, width: 1, height: 1 })
   if (rect.width <= 0 || rect.height <= 0 || width <= 0 || height <= 0) throw new Error('所选区域没有可识别的图像。')
   const sourceWidth = width * rect.width, sourceHeight = height * rect.height
-  const scale = Math.min(1, 2200 / Math.max(sourceWidth, sourceHeight), Math.sqrt(4_000_000 / (sourceWidth * sourceHeight)))
+  const aspect = Math.max(sourceWidth, sourceHeight) / Math.max(1, Math.min(sourceWidth, sourceHeight))
+  const maxSide = aspect >= 3 ? 12000 : 2200
+  const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight), Math.sqrt(4_000_000 / (sourceWidth * sourceHeight)))
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(sourceWidth * scale))
   canvas.height = Math.max(1, Math.round(sourceHeight * scale))

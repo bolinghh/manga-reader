@@ -1,7 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 // 设计令牌单一来源: src/style.css 的 :root / .dark CSS 变量。
 // 这里把 Tailwind 的字体族/圆角/阴影映射到同一批变量, 避免出现"两套设计系统"
-// (旧配置是 Apple 风: 蓝色 accent + 18px 圆角 + 无衬线显示字体, 与墨印风冲突)。
 export default {
   darkMode: 'class',
   content: ['./index.html', './src/**/*.{vue,js,ts,jsx,tsx}'],

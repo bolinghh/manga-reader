@@ -6,6 +6,7 @@ import { useLibrary } from '../stores/library'
 import { useOverlayFocus } from '../composables/useOverlayFocus'
 import Icon from './Icon.vue'
 import TranslationSettingsDialog from './TranslationSettingsDialog.vue'
+import TranslationStorage from './TranslationStorage.vue'
 const queue = useTranslationJobs(), lib = useLibrary()
 const { open } = storeToRefs(queue)
 const dialog = ref<HTMLElement>()
@@ -19,8 +20,9 @@ function close() { queue.open = false; queue.draft = null }
   <Transition name="view">
     <div v-if="queue.open" class="translation-settings-scrim" @click.self="close" @keydown.esc.stop.prevent="close" @keydown="overlay.trap($event)" @wheel.stop @pointerdown.stop>
       <section ref="dialog" class="translation-settings-card card" role="dialog" aria-modal="true" aria-labelledby="translation-jobs-title">
-        <header class="translation-row justify-between"><div><p class="section-kicker">TRANSLATION / TASKS</p><h2 id="translation-jobs-title" class="mt-1 text-xl">翻译任务</h2></div><div class="translation-row"><button class="icon-button" aria-label="翻译任务的服务设置" title="服务设置" @click="settingsOpen = true"><Icon name="settings" :size="18" /></button><button class="icon-button" aria-label="关闭翻译任务" @click="close"><Icon name="x" /></button></div></header>
+        <header class="translation-row justify-between"><div><h2 id="translation-jobs-title" class="mt-1 text-xl">翻译任务</h2></div><div class="translation-row"><button class="icon-button" aria-label="翻译任务的服务设置" title="服务设置" @click="settingsOpen = true"><Icon name="settings" :size="18" /></button><button class="icon-button" aria-label="关闭翻译任务" @click="close"><Icon name="x" /></button></div></header>
         <p class="translation-muted mt-3">返回书库后继续处理；关闭应用会暂停，下次打开可继续。已完成的页面会复用缓存。</p>
+        <TranslationStorage :books="lib.comics" :initial-book-id="queue.draft?.comicId || queue.jobs[0]?.comicId" :locked-book-ids="queue.jobs.filter(job => ['queued', 'running', 'paused'].includes(job.status)).map(job => job.comicId)" />
         <form v-if="queue.draft" class="mt-5 border-b border-[color:var(--line)] pb-5" @submit.prevent="queue.start">
           <h3 class="mb-3 truncate font-semibold">{{ title }}</h3>
           <div class="grid grid-cols-2 gap-3">
@@ -28,13 +30,13 @@ function close() { queue.open = false; queue.draft = null }
             <label class="text-sm">结束页<input v-model.number="queue.draft.end" class="translation-input mt-2" type="number" :min="queue.draft.start" :max="queue.draft.total" required /></label>
           </div>
           <p class="translation-muted mt-3">共 {{ queue.draft.total }} 页 · 本次 {{ Math.max(0, queue.draft.end - queue.draft.start + 1) }} 页。识别文字会发送到所选翻译服务并消耗其额度。</p>
-          <p v-if="queue.draft.end - queue.draft.start >= 500" class="translation-muted mt-2">缓存最多保存最近 500 份页面译文；重读较早页面可能再次消耗翻译额度。</p>
+          <p class="translation-muted mt-2">此书的译文和原文识别会自动保留，不因普通缓存容量不足而清理。</p>
           <div class="translation-row justify-end mt-4"><button type="button" class="comic-btn" @click="queue.draft = null">取消新任务</button><button class="comic-btn comic-btn--accent" type="submit">开始后台翻译</button></div>
         </form>
         <p v-if="queue.error" class="translation-error mt-4" role="alert">{{ queue.error }}</p>
         <div v-if="!queue.jobs.length" class="translation-empty py-10"><Icon name="languages" :size="28" /><p class="mt-3">还没有翻译任务</p><p class="translation-muted mt-2">打开漫画，在译文侧栏选择“批量翻译”创建任务。</p></div>
         <ol v-else class="mt-4 space-y-4">
-          <li v-for="job in queue.jobs" :key="job.id" class="border border-[color:var(--line)] p-4">
+          <li v-for="job in queue.jobs" :key="job.id" class="rounded-lg bg-[color:var(--surface-2)] p-4">
             <div class="flex items-start justify-between gap-3"><h3 class="min-w-0 break-words font-semibold">{{ job.title }}</h3><span class="shrink-0 text-sm">{{ labels[job.status] }}</span></div>
             <p class="translation-muted mt-2">第 {{ job.start }}–{{ job.end }} 页 · {{ job.config.sourceLanguage }} → {{ job.config.targetLanguage }}</p>
             <progress class="translation-job-progress mt-3 h-2 w-full" :value="job.done.length + Object.keys(job.failed).length" :max="job.end - job.start + 1" :aria-label="`${job.title} 翻译进度`" />

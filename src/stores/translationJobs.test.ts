@@ -5,7 +5,7 @@ import { useTranslationSettings } from './translation'
 import { jobsDB, useTranslationJobs } from './translationJobs'
 import { translatePageTask } from '../services/translationTask'
 import type { Comic } from '../types'
-import { clearBookTranslations } from '../services/translationCache'
+import { clearBookTranslations, isBookTranslationRetained } from '../services/translationCache'
 vi.mock('../services/translationTask', () => ({ translatePageTask: vi.fn() }))
 const source = vi.hoisted(() => ({ capture: vi.fn(), close: vi.fn(async () => {}) }))
 vi.mock('../services/backgroundPageSource', () => ({ backgroundPageSource: () => source }))
@@ -24,6 +24,7 @@ describe('persistent background translation', () => {
     const queue = draft(); await queue.start(); queue.open = false
     await vi.waitFor(() => expect(queue.jobs[0].status).toBe('complete'))
     expect(queue.jobs[0].done).toEqual([0, 1, 2]); expect(source.close).toHaveBeenCalled()
+    expect(await isBookTranslationRetained('job-book')).toBe(true)
     const saved = JSON.stringify(await jobsDB.jobs.toArray())
     expect(saved).not.toContain('private-key'); expect(saved).not.toContain('apiKey')
   })

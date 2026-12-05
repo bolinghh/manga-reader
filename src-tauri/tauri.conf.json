@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "mangareader",
+  "productName": "MangaReader",
   "version": "0.1.0",
   "identifier": "com.mangareader.reader",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build"
+    "beforeBuildCommand": "npm run prepare:desktop && npm run build"
   },
   "app": {
     "windows": [
@@ -37,12 +37,12 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "resources": { "../ocr/ocr_server.py": "ocr/ocr_server.py", "../ocr/ocr_layout.py": "ocr/ocr_layout.py", "../ocr/tencent_bridge.py": "ocr/tencent_bridge.py", "../ocr/requirements.txt": "ocr/requirements.txt", "../ocr/setup-ocr.cmd": "ocr/setup-ocr.cmd", "../ocr/start-ocr.cmd": "ocr/start-ocr.cmd" },
+    "resources": {"../ocr/ocr_server.py": "ocr/ocr_server.py", "../ocr/ocr_layout.py": "ocr/ocr_layout.py", "../ocr/ocr_panels.py": "ocr/ocr_panels.py", "../ocr/ocr_preprocess.py": "ocr/ocr_preprocess.py", "../ocr/ocr_models.py": "ocr/ocr_models.py", "../ocr/ocr_ctd.py": "ocr/ocr_ctd.py", "../ocr/ocr_inpaint.py": "ocr/ocr_inpaint.py", "../ocr/tencent_bridge.py": "ocr/tencent_bridge.py", "../ocr/requirements.txt": "ocr/requirements.txt", "../ocr/setup-ocr.cmd": "ocr/setup-ocr.cmd", "../ocr/start-ocr.cmd": "ocr/start-ocr.cmd", "../ocr/ocr_typesetting.py": "ocr/ocr_typesetting.py", "../dist-desktop/ocr-runtime/": "ocr-runtime/"},
     "fileAssociations": [
       {
         "ext": ["pdf", "cbz", "zip", "cbr", "rar"],
-        "name": "MangaReader 漫画",
-        "description": "使用 MangaReader 打开漫画或 PDF",
+        "name": "MangaReader 漫画阅读器",
+        "description": "MangaReader 漫画阅读器",
         "role": "Viewer"
       }
     ],

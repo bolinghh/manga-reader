@@ -20,6 +20,8 @@ export interface ComicSource {
   filePaths?: string[]
   // For input fallback: re-imported files held in memory for the session
   files?: File[]
+  /** Original archive retained in memory only when browser persistence fails. */
+  archive?: File
 }
 
 export interface Comic {
@@ -117,7 +119,15 @@ export interface NativeResourceReaderFile {
   documentUrl?: string
 }
 
-export type ReaderFile = BrowserReaderFile | NativeReaderFile | FsaReaderFile | NativeResourceReaderFile | CachedReaderFile
+export interface ArchiveReaderFile {
+  kind: 'archive-page'
+  name: string
+  type: string
+  sourceToken: string
+  pageIndex: number
+  size: number
+}
+export type ReaderFile = BrowserReaderFile | NativeReaderFile | FsaReaderFile | NativeResourceReaderFile | CachedReaderFile | ArchiveReaderFile
 
 export type ResolvedReaderSource =
   | { kind: 'images'; files: ReaderFile[]; pagePaths?: string[] }

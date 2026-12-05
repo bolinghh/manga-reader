@@ -1,11 +1,25 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { TranslationActivation, TranslationLayerState, TranslationRect, TranslationSelection } from '../types/translation'
 import { pagePoint } from '../utils/translationImage'
+import TypesettingLayer from './TypesettingLayer.vue'
 
 const props = defineProps<{ pageIndex: number; state?: TranslationLayerState; rotation: number }>()
 const emit = defineEmits<{ (e: 'select', value: TranslationActivation): void; (e: 'region', value: TranslationSelection): void }>()
 const surface = ref<HTMLElement>()
+const dimensions = ref({ width: 1600, height: 2400 })
+let resize: ResizeObserver | undefined
+watch(surface, element => {
+  resize?.disconnect()
+  if (!element) return
+  const measure = () => {
+    const image = element.parentElement?.querySelector('img')
+    const width = image?.naturalWidth || element.clientWidth, height = image?.naturalHeight || element.clientHeight
+    if (width && height) dimensions.value = { width, height }
+  }
+  measure(); resize = new ResizeObserver(measure); resize.observe(element)
+}, { flush: 'post' })
+onBeforeUnmount(() => resize?.disconnect())
 const start = ref<{ x: number; y: number } | null>(null)
 const end = ref<{ x: number; y: number } | null>(null)
 let pointer: number | null = null
@@ -43,6 +57,7 @@ function activate(event: MouseEvent, block: typeof blocks.value[number]) {
 <template>
   <div v-if="state?.enabled" ref="surface" class="translation-layer" :class="{ 'is-selecting': state.selecting }" :data-translation-page="pageIndex"
     @pointerdown.stop="down" @pointermove.stop="move" @pointerup.stop="up" @pointercancel.stop="reset" @lostpointercapture="reset" @touchstart.stop @touchmove.stop @touchend.stop @click.stop>
+    <TypesettingLayer v-if="state.displayMode === 'typeset'" :blocks="blocks" :edits="state.edits?.[pageIndex]" :target-language="state.targetLanguage" :width="dimensions.width" :height="dimensions.height" />
     <button v-for="(block, index) in blocks" v-show="!state.selecting" :key="block.id" type="button" class="translation-region"
       :class="{ 'is-active': state.activeId === `${pageIndex}:${block.id}` }" :style="boxStyle(block.rect)" :data-block-id="block.id"
       :aria-label="`对白 ${index + 1}：${block.translation}`" :title="`查看对白 ${index + 1} 的译文`" @click="activate($event, block)">

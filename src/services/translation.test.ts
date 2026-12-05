@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { applyTranslations, parseRecognition, translationEndpoint } from './translation'
 import { translationCacheKey } from './translationCache'
-import { normalizeRect, pagePoint } from '../utils/translationImage'
+import { encodeTranslationFrame, normalizeRect, pagePoint } from '../utils/translationImage'
 import type { TranslationConfig } from '../types/translation'
 
 const config: TranslationConfig = { provider: 'compatible', ocrEndpoint: 'http://127.0.0.1:8876', endpoint: 'https://example.com/v1', model: 'text-model', apiKey: 'private-token', jsonMode: true, sourceLanguage: 'ja', targetLanguage: 'zh-Hans', readingDirection: 'rtl' }
@@ -63,5 +63,18 @@ describe('page coordinate mapping', () => {
   it('clamps pointer positions and selected regions to the page', () => {
     expect(pagePoint(-100, 999, bounds, 0)).toEqual({ x: 0, y: 1 })
     expect(normalizeRect({ x: .8, y: .9, width: .5, height: .5 })).toEqual({ x: .8, y: .9, width: 1 - .8, height: 1 - .9 })
+  })
+  it('preserves full width for tall webtoon strips while capping total pixels at 4M', () => {
+    const getCtx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillStyle: '', fillRect() {}, drawImage() {} } as unknown as CanvasRenderingContext2D)
+    const toUrl = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,test')
+    try {
+      const frame = encodeTranslationFrame({} as CanvasImageSource, 800, 8000)
+      expect(frame.width).toBe(632)
+      expect(frame.height).toBe(6325)
+      expect(frame.width * frame.height).toBeLessThanOrEqual(4_000_000)
+    } finally {
+      getCtx.mockRestore()
+      toUrl.mockRestore()
+    }
   })
 })

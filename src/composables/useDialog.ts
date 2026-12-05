@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 
 export interface DialogOptions {
+  signal?: AbortSignal
   title?: string
   message: string
   confirmText?: string
@@ -35,6 +36,7 @@ const state = reactive<DialogState>({
 
 function open(kind: 'confirm' | 'alert', opts: DialogOptions): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
+    if (opts.signal?.aborted) { resolve(false); return }
     // 已有对话框未关闭时, 用带原因的方式结算它: 调用方能通过 lastDialogCloseReason() 区分
     // 「被新对话框顶替(preempted)」与「用户点了取消(cancel)」。返回值仍为 false,
     // 使 `if (await confirmDialog(...))` 这类常见写法不会把顶替误判成确认。
@@ -45,7 +47,10 @@ function open(kind: 'confirm' | 'alert', opts: DialogOptions): Promise<boolean> 
     state.confirmText = opts.confirmText || (kind === 'confirm' ? '确定' : '好的')
     state.cancelText = opts.cancelText || '取消'
     state.danger = !!opts.danger
-    state.resolve = resolve
+    const abort = () => { if (state.resolve === complete) settle(false, 'dismiss') }
+    const complete = (value: boolean) => { opts.signal?.removeEventListener('abort', abort); resolve(value) }
+    state.resolve = complete
+    opts.signal?.addEventListener('abort', abort, { once: true })
     state.visible = true
   })
 }

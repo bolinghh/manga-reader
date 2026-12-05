@@ -22,6 +22,7 @@ src-tauri/target/
 src-tauri/gen/
 public_root/pdfjs/
 .qa/
+.impeccable/review/
 .workbuddy/
 testdata/
 /*preview.png

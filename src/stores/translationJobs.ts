@@ -3,7 +3,7 @@ import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { useLibrary } from './library'
 import { useTranslationSettings } from './translation'
-import { pageFingerprint, translationCacheEvents } from '../services/translationCache'
+import { pageFingerprint, setBookTranslationRetention, translationCacheEvents } from '../services/translationCache'
 import { translatePageTask } from '../services/translationTask'
 import { backgroundPageSource } from '../services/backgroundPageSource'
 import { closeNativeReaderFiles } from '../services/nativeReader'
@@ -48,8 +48,10 @@ export const useTranslationJobs = defineStore('translationJobs', () => {
     error.value = ''; open.value = true
   }
   function credentials(config: PublicConfig): TranslationConfig {
-    if (config.provider !== settings.provider || config.endpoint !== settings.endpoint || config.model !== settings.model || config.ocrEndpoint !== settings.ocrEndpoint || config.region !== settings.region) throw new Error('服务配置已改变，请恢复任务原来的服务设置，或创建新任务。')
-    return { ...config, apiKey: settings.apiKey, secretId: settings.secretId, email: settings.email }
+    const endpoint = settings.provider === 'indextranslate' ? settings.indexEndpoint : settings.endpoint
+    const model = settings.provider === 'indextranslate' ? settings.indexModel : settings.model
+    if (config.provider !== settings.provider || config.endpoint !== endpoint || config.model !== model || config.ocrEndpoint !== settings.ocrEndpoint || (config.provider === 'tencent' && config.region !== settings.region)) throw new Error('服务配置已改变，请恢复任务原来的服务设置，或创建新任务。')
+    return { ...config, apiKey: settings.provider === 'indextranslate' ? settings.indexApiKey : settings.apiKey, secretId: settings.secretId, email: settings.email }
   }
   async function start() {
     const value = draft.value
@@ -57,9 +59,10 @@ export const useTranslationJobs = defineStore('translationJobs', () => {
     const book = lib.comics.find(book => book.id === value.comicId)
     if (!book) { error.value = '漫画已从书库移除。'; return }
     if (!Number.isInteger(value.start) || !Number.isInteger(value.end) || value.start < 1 || value.end < value.start || value.end > value.total || value.end - value.start >= 10000) { error.value = '请输入有效的页码范围，一次最多 10,000 页。'; return }
-    const config: TranslationConfig = { provider: settings.provider, ocrEndpoint: settings.ocrEndpoint, endpoint: settings.endpoint, model: settings.model, apiKey: settings.apiKey, secretId: settings.secretId, region: settings.region, email: settings.email, jsonMode: settings.jsonMode, sourceLanguage: value.sourceLanguage, targetLanguage: value.targetLanguage, readingDirection: value.readingDirection }
+    const config: TranslationConfig = { provider: settings.provider, ocrEndpoint: settings.ocrEndpoint, ocrDetector: settings.ocrDetector, ocrInpainter: settings.ocrInpainter, endpoint: settings.provider === 'indextranslate' ? settings.indexEndpoint : settings.endpoint, model: settings.provider === 'indextranslate' ? settings.indexModel : settings.model, apiKey: settings.provider === 'indextranslate' ? settings.indexApiKey : settings.apiKey, secretId: settings.secretId, region: settings.region, email: settings.email, jsonMode: settings.jsonMode, sourceLanguage: value.sourceLanguage, targetLanguage: value.targetLanguage, readingDirection: value.readingDirection }
     try { validateTranslationConfig(config); if (config.provider === 'mymemory' && config.sourceLanguage === 'auto') throw new Error('MyMemory 需要指定原文语言。') } catch (cause) { error.value = (cause as Error).message; return }
     if (jobs.value.some(job => job.comicId === book.id && ['queued', 'running', 'paused'].includes(job.status))) { error.value = '此书已有未结束的任务，请继续或取消原任务。'; return }
+    try { await setBookTranslationRetention(book.id, true) } catch { error.value = '无法保留此书译文，请检查本地存储空间后重试。'; return }
     const { apiKey: _key, secretId: _id, email: _email, ...publicConfig } = config
     const job: TranslationJob = { id: crypto.randomUUID(), comicId: book.id, title: book.title, start: value.start, end: value.end, total: value.total, fingerprint: pageFingerprint(book, 0), config: publicConfig, status: 'queued', done: [], failed: {}, pending: Array.from({ length: value.end - value.start + 1 }, (_, index) => value.start + index - 1), current: null, phase: '', error: '', updatedAt: Date.now() }
     jobs.value.unshift(job); snapshots.set(job.id, config); draft.value = null; error.value = ''
@@ -80,6 +83,7 @@ export const useTranslationJobs = defineStore('translationJobs', () => {
       validateTranslationConfig(config)
       const book = lib.comics.find(book => book.id === job.comicId)
       if (!book || pageFingerprint(book, 0) !== job.fingerprint) throw new Error('漫画来源或裁边设置已改变，请创建新任务。')
+      await setBookTranslationRetention(book.id, true)
       const files = await lib.resolveFiles(book)
       if (control.signal.aborted) { await closeNativeReaderFiles(files); return }
       source = backgroundPageSource(book, files)

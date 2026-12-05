@@ -16,6 +16,7 @@ use std::{
 use tauri::Emitter;
 mod translation;
 mod ocr;
+mod typesetting_export;
 
 const CACHE_LIMIT_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 const MAX_PAGE_BYTES: u64 = 128 * 1024 * 1024;
@@ -733,10 +734,14 @@ pub fn run() {
             translation::translation_service_request,
             translation::local_ocr_health,
             ocr::start_local_ocr,
+            typesetting_export::start_typesetting_export,
+            typesetting_export::write_typesetting_export,
+            typesetting_export::finish_typesetting_export,
+            typesetting_export::cancel_typesetting_export,
         ])
         .build(tauri::generate_context!())
         .expect("error while building MangaReader application")
-        .run(|_app, event| { if matches!(event, tauri::RunEvent::Exit) { ocr::stop_owned_ocr(); } });
+        .run(|_app, event| { if matches!(event, tauri::RunEvent::Exit) { ocr::stop_owned_ocr(); typesetting_export::cleanup(); } });
 }
 
 #[tauri::command]

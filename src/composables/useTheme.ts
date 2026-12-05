@@ -6,7 +6,7 @@ const mode = ref<ThemeMode>((localStorage.getItem(STORAGE_KEY) as ThemeMode) || 
 
 // Canvas colors mirror style.css :root / .dark --canvas, kept here so the browser
 // chrome (address bar / window frame) matches the app background instead of a stale gray.
-const CANVAS = { light: '#f3efe7', dark: '#0f0e0d' }
+const CANVAS = { light: '#eeede9', dark: '#191a1b' }
 
 function syncThemeColor(dark: boolean) {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')

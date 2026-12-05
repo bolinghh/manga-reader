@@ -13,6 +13,7 @@ import { bookmarkPageOf, isSameBookmarkPage } from '../utils/readerState'
 import { createThumbnailProvider } from '../services/thumbnailProvider'
 import { useTranslation } from '../composables/useTranslation'
 import { useTranslationJobs } from '../stores/translationJobs'
+import { useTypesettingExport } from '../composables/useTypesettingExport'
 import type { TranslationBlock } from '../types/translation'
 import TranslationPanel from './TranslationPanel.vue'
 import TranslationCard from './TranslationCard.vue'
@@ -56,6 +57,7 @@ const readerUi = ref<ReaderUiState>({
 })
 const readerStage = ref<HTMLElement>()
 const translation = reactive(useTranslation(() => props.comic, readerRef, position, readerReady, () => readerUi.value.pageDir))
+const typesettingExport = reactive(useTypesettingExport(() => props.comic, () => translation.config, () => translation.currentPage))
 const translationJobs = useTranslationJobs()
 function batchTranslation() { translationJobs.configure(props.comic.id, total.value, Math.max(1, Math.floor(position.value)), translation.sourceLanguage, translation.targetLanguage, readerUi.value.pageDir) }
 function toggleTranslation() { translation.toggle(); show.value = true; clearHide() }
@@ -524,6 +526,9 @@ onBeforeUnmount(() => {
     <TranslationPanel v-if="translation.enabled && translation.sidebarOpen" :page-index="translation.currentPage" :records="translation.visibleRecords"
       :busy="translation.busy" :busy-page="translation.busyPage" :phase="translation.phase" :error="translation.error" :notice="translation.notice" :ready="translation.settings.ready"
       :active-id="translation.layer.activeId" v-model:source-language="translation.sourceLanguage" v-model:target-language="translation.targetLanguage"
+      :display-mode="translation.displayMode" :edits="translation.edits" :exporting="typesettingExport.exporting" :export-status="typesettingExport.exportStatus"
+      @display-mode="translation.setDisplayMode" @geometry="translation.prepareTypesetting(true)" @edit-typesetting="translation.updateTypesetting"
+      @export-page="typesettingExport.start('png')" @export-book="typesettingExport.start('cbz')" @cancel-export="typesettingExport.cancel"
       @close="translation.sidebarOpen = false" @settings="translation.configOpen = true" @translate="translation.translatePage" @region="translation.startSelection"
       @cancel="translation.cancel" @retry="translation.retry" @clear="translation.clearCache" @locate="locateTranslation" @correct="translation.correctSource" @batch="batchTranslation" />
     <div v-if="translation.enabled && !translation.sidebarOpen && !translation.selecting" class="translation-mini-dock" @wheel.stop>
@@ -646,7 +651,7 @@ onBeforeUnmount(() => {
     <Transition name="view">
       <div v-if="thumbnailsOpen" class="absolute inset-0 z-40 bg-black/55 p-6 backdrop-blur-sm" @click.self="closeThumbnails" @keydown.esc.stop.prevent="closeThumbnails" @keydown="thumbnailOverlay.trap($event)">
         <section ref="thumbnailDialog" class="card mx-auto flex h-full max-w-5xl flex-col p-5" role="dialog" aria-modal="true" aria-labelledby="thumbnail-title">
-          <div class="mb-4 flex items-center justify-between"><div><p class="section-kicker">QUICK BROWSE</p><h2 id="thumbnail-title" class="text-xl font-bold text-[color:var(--text)]">页缩略图</h2></div><button class="icon-button" aria-label="关闭页缩略图" @click="closeThumbnails"><Icon name="x" :size="19" /></button></div>
+          <div class="mb-4 flex items-center justify-between"><div><h2 id="thumbnail-title" class="text-xl font-bold text-[color:var(--text)]">页缩略图</h2></div><button class="icon-button" aria-label="关闭页缩略图" @click="closeThumbnails"><Icon name="x" :size="19" /></button></div>
           <VirtualThumbnailGrid :total="total" :current="Math.round(position)" :provider="thumbnailProvider" @jump="jumpThumbnail" />
         </section>
       </div>

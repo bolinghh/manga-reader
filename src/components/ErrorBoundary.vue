@@ -29,7 +29,6 @@ function dismiss() {
   <div v-else class="grid h-full w-full place-items-center bg-[color:var(--bg)] p-6">
     <section class="card flex w-[520px] max-w-full flex-col gap-4 p-6" role="alert">
       <div>
-        <p class="section-kicker">UNEXPECTED ERROR</p>
         <h1 class="text-xl font-bold text-[color:var(--text)]">界面遇到问题</h1>
       </div>
       <p class="text-sm leading-6 text-[color:var(--text-dim)]">

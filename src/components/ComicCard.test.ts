@@ -11,6 +11,13 @@ const comic: Comic = {
 }
 
 describe('ComicCard', () => {
+  it('makes reading progress visible and available to assistive technology', () => {
+    const wrapper = mount(ComicCard, { props: { comic: { ...comic, lastReadAt: 2, lastPosition: 5, totalPages: 10 } }, global: { plugins: [createPinia()] } })
+    expect(wrapper.get('.comic-card__reading').text()).toContain('已读 5 / 10')
+    expect(wrapper.get('.comic-card__reading').text()).toContain('50%')
+    expect(wrapper.get('.comic-card__body').attributes('aria-label')).toContain('已读 5 / 10 页，50%')
+    wrapper.unmount()
+  })
   it('shows a specific recovery action only for an unavailable browser source', async () => {
     const wrapper = mount(ComicCard, { props: { comic: { ...comic, source: { type: 'web-cache', status: 'missing' } } }, attachTo: document.body, global: { plugins: [createPinia()] } })
     expect(wrapper.text()).toContain('需要重新导入')

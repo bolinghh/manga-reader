@@ -1,4 +1,4 @@
-import type { ComicFormat, ComicSource } from '../types'
+import type { ComicFormat, ComicSource, ImportResult } from '../types'
 
 export function sourceIssueLabel(source: ComicSource): string {
   if (!source.status || source.status === 'available') return ''
@@ -74,4 +74,12 @@ export function groupInputBooks(files: File[]): GroupedInputBook[] {
   }
   for (const book of books.values()) book.files.sort((a, b) => naturalCompare(a.name, b.name))
   return [...books.values()].sort((a, b) => naturalCompare(a.sourcePath, b.sourcePath))
+}
+
+
+export const emptyResult = (): ImportResult => ({ added: [], skipped: [], failed: [], durability: 'permanent' })
+export function durabilityFor(results: boolean[], sessionOnly = false): ImportResult['durability'] {
+  if (sessionOnly) return 'session'
+  if (!results.length || results.every(Boolean)) return 'permanent'
+  return results.some(Boolean) ? 'session' : 'failed'
 }

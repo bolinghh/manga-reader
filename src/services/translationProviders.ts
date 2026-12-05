@@ -45,7 +45,7 @@ export function tencentError(code: unknown, requestId?: unknown) {
 export function validateTranslationConfig(config: TranslationConfig, credentials = true) {
   localOCREndpoint(config.ocrEndpoint)
   if (config.provider === 'libretranslate') libreEndpoint(config.endpoint)
-  if (config.provider === 'compatible') {
+  if (config.provider === 'compatible' || config.provider === 'indextranslate') {
     serviceURL(config.endpoint)
     if (!config.model.trim()) throw new Error('请填写文字模型名称。')
   }

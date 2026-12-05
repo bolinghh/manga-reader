@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { ReaderFile } from '../types'
+import { closeBrowserArchiveFiles } from './archiveReader'
 
 interface NativePageMeta {
   index: number
@@ -67,6 +68,7 @@ export async function openNativeReaderSource(path: string, pagePaths?: string[])
 }
 
 export async function closeNativeReaderFiles(files: ReaderFile[]) {
+  closeBrowserArchiveFiles(files)
   if (!isTauri()) return
   const tokens = new Set(files.filter((file) => file.kind === 'native-resource').map((file) => file.sourceToken))
   await Promise.all([...tokens].map((token) => invoke('close_reader_source', { token }).catch(() => undefined)))

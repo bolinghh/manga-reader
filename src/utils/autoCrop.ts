@@ -1,5 +1,5 @@
 /** Detects a mostly solid scan border at thumbnail resolution and crops the original page on demand. */
-export async function autoCropFileToUrl(file: File): Promise<string> {
+export async function autoCropFileToUrl(file: File, lossless = false): Promise<string> {
   const bitmap = await createImageBitmap(file)
   try {
     const sampleScale = Math.min(1, 384 / Math.max(bitmap.width, bitmap.height))
@@ -42,7 +42,7 @@ export async function autoCropFileToUrl(file: File): Promise<string> {
     output.width = Math.min(sourceWidth, bitmap.width - sourceX)
     output.height = Math.min(sourceHeight, bitmap.height - sourceY)
     output.getContext('2d')!.drawImage(bitmap, sourceX, sourceY, output.width, output.height, 0, 0, output.width, output.height)
-    const blob = await new Promise<Blob>((resolve, reject) => output.toBlob((value) => value ? resolve(value) : reject(new Error('裁边输出失败')), 'image/webp', 0.92))
+    const blob = await new Promise<Blob>((resolve, reject) => output.toBlob((value) => value ? resolve(value) : reject(new Error('裁边输出失败')), lossless ? 'image/png' : 'image/webp', 0.92))
     output.width = 0; output.height = 0
     return URL.createObjectURL(blob)
   } finally {

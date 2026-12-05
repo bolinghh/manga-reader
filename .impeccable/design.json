@@ -1,0 +1,674 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-09-26T16:36:14.322Z",
+  "title": "Design System: MangaReader",
+  "extensions": {
+    "colorMeta": {
+      "canvas-light": {
+        "role": "neutral",
+        "displayName": "画布 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00544 95.10)",
+          "oklch(26.43% 0.00544 95.10)",
+          "oklch(37.86% 0.00544 95.10)",
+          "oklch(49.29% 0.00544 95.10)",
+          "oklch(60.71% 0.00544 95.10)",
+          "oklch(72.14% 0.00544 95.10)",
+          "oklch(83.57% 0.00544 95.10)",
+          "oklch(95.00% 0.00544 95.10)"
+        ]
+      },
+      "canvas-dark": {
+        "role": "neutral",
+        "displayName": "画布 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00249 247.94)",
+          "oklch(26.43% 0.00249 247.94)",
+          "oklch(37.86% 0.00249 247.94)",
+          "oklch(49.29% 0.00249 247.94)",
+          "oklch(60.71% 0.00249 247.94)",
+          "oklch(72.14% 0.00249 247.94)",
+          "oklch(83.57% 0.00249 247.94)",
+          "oklch(95.00% 0.00249 247.94)"
+        ]
+      },
+      "surface-1-light": {
+        "role": "neutral",
+        "displayName": "主表面 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00540 95.10)",
+          "oklch(26.43% 0.00540 95.10)",
+          "oklch(37.86% 0.00540 95.10)",
+          "oklch(49.29% 0.00540 95.10)",
+          "oklch(60.71% 0.00540 95.10)",
+          "oklch(72.14% 0.00540 95.10)",
+          "oklch(83.57% 0.00540 95.10)",
+          "oklch(95.00% 0.00540 95.10)"
+        ]
+      },
+      "surface-1-dark": {
+        "role": "neutral",
+        "displayName": "主表面 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00237 247.92)",
+          "oklch(26.43% 0.00237 247.92)",
+          "oklch(37.86% 0.00237 247.92)",
+          "oklch(49.29% 0.00237 247.92)",
+          "oklch(60.71% 0.00237 247.92)",
+          "oklch(72.14% 0.00237 247.92)",
+          "oklch(83.57% 0.00237 247.92)",
+          "oklch(95.00% 0.00237 247.92)"
+        ]
+      },
+      "surface-2-light": {
+        "role": "neutral",
+        "displayName": "次级表面 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00834 91.49)",
+          "oklch(26.43% 0.00834 91.49)",
+          "oklch(37.86% 0.00834 91.49)",
+          "oklch(49.29% 0.00834 91.49)",
+          "oklch(60.71% 0.00834 91.49)",
+          "oklch(72.14% 0.00834 91.49)",
+          "oklch(83.57% 0.00834 91.49)",
+          "oklch(95.00% 0.00834 91.49)"
+        ]
+      },
+      "surface-2-dark": {
+        "role": "neutral",
+        "displayName": "次级表面 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00230 247.90)",
+          "oklch(26.43% 0.00230 247.90)",
+          "oklch(37.86% 0.00230 247.90)",
+          "oklch(49.29% 0.00230 247.90)",
+          "oklch(60.71% 0.00230 247.90)",
+          "oklch(72.14% 0.00230 247.90)",
+          "oklch(83.57% 0.00230 247.90)",
+          "oklch(95.00% 0.00230 247.90)"
+        ]
+      },
+      "surface-3-light": {
+        "role": "neutral",
+        "displayName": "三级表面 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.01132 89.73)",
+          "oklch(26.43% 0.01132 89.73)",
+          "oklch(37.86% 0.01132 89.73)",
+          "oklch(49.29% 0.01132 89.73)",
+          "oklch(60.71% 0.01132 89.73)",
+          "oklch(72.14% 0.01132 89.73)",
+          "oklch(83.57% 0.01132 89.73)",
+          "oklch(95.00% 0.01132 89.73)"
+        ]
+      },
+      "surface-3-dark": {
+        "role": "neutral",
+        "displayName": "三级表面 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00221 247.89)",
+          "oklch(26.43% 0.00221 247.89)",
+          "oklch(37.86% 0.00221 247.89)",
+          "oklch(49.29% 0.00221 247.89)",
+          "oklch(60.71% 0.00221 247.89)",
+          "oklch(72.14% 0.00221 247.89)",
+          "oklch(83.57% 0.00221 247.89)",
+          "oklch(95.00% 0.00221 247.89)"
+        ]
+      },
+      "text-primary-light": {
+        "role": "neutral",
+        "displayName": "主要文字 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00000 89.88)",
+          "oklch(26.43% 0.00000 89.88)",
+          "oklch(37.86% 0.00000 89.88)",
+          "oklch(49.29% 0.00000 89.88)",
+          "oklch(60.71% 0.00000 89.88)",
+          "oklch(72.14% 0.00000 89.88)",
+          "oklch(83.57% 0.00000 89.88)",
+          "oklch(95.00% 0.00000 89.88)"
+        ]
+      },
+      "text-primary-dark": {
+        "role": "neutral",
+        "displayName": "主要文字 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00700 88.64)",
+          "oklch(26.43% 0.00700 88.64)",
+          "oklch(37.86% 0.00700 88.64)",
+          "oklch(49.29% 0.00700 88.64)",
+          "oklch(60.71% 0.00700 88.64)",
+          "oklch(72.14% 0.00700 88.64)",
+          "oklch(83.57% 0.00700 88.64)",
+          "oklch(95.00% 0.00700 88.64)"
+        ]
+      },
+      "text-secondary-light": {
+        "role": "neutral",
+        "displayName": "次要文字 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00960 91.56)",
+          "oklch(26.43% 0.00960 91.56)",
+          "oklch(37.86% 0.00960 91.56)",
+          "oklch(49.29% 0.00960 91.56)",
+          "oklch(60.71% 0.00960 91.56)",
+          "oklch(72.14% 0.00960 91.56)",
+          "oklch(83.57% 0.00960 91.56)",
+          "oklch(95.00% 0.00960 91.56)"
+        ]
+      },
+      "text-secondary-dark": {
+        "role": "neutral",
+        "displayName": "次要文字 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.01391 82.40)",
+          "oklch(26.43% 0.01391 82.40)",
+          "oklch(37.86% 0.01391 82.40)",
+          "oklch(49.29% 0.01391 82.40)",
+          "oklch(60.71% 0.01391 82.40)",
+          "oklch(72.14% 0.01391 82.40)",
+          "oklch(83.57% 0.01391 82.40)",
+          "oklch(95.00% 0.01391 82.40)"
+        ]
+      },
+      "border-light": {
+        "role": "neutral",
+        "displayName": "细边线 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00975 93.58)",
+          "oklch(26.43% 0.00975 93.58)",
+          "oklch(37.86% 0.00975 93.58)",
+          "oklch(49.29% 0.00975 93.58)",
+          "oklch(60.71% 0.00975 93.58)",
+          "oklch(72.14% 0.00975 93.58)",
+          "oklch(83.57% 0.00975 93.58)",
+          "oklch(95.00% 0.00975 93.58)"
+        ]
+      },
+      "border-dark": {
+        "role": "neutral",
+        "displayName": "细边线 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00217 145.53)",
+          "oklch(26.43% 0.00217 145.53)",
+          "oklch(37.86% 0.00217 145.53)",
+          "oklch(49.29% 0.00217 145.53)",
+          "oklch(60.71% 0.00217 145.53)",
+          "oklch(72.14% 0.00217 145.53)",
+          "oklch(83.57% 0.00217 145.53)",
+          "oklch(95.00% 0.00217 145.53)"
+        ]
+      },
+      "accent-light": {
+        "role": "primary",
+        "displayName": "哑光香槟 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.05038 77.47)",
+          "oklch(26.43% 0.05038 77.47)",
+          "oklch(37.86% 0.05038 77.47)",
+          "oklch(49.29% 0.05038 77.47)",
+          "oklch(60.71% 0.05038 77.47)",
+          "oklch(72.14% 0.05038 77.47)",
+          "oklch(83.57% 0.05038 77.47)",
+          "oklch(95.00% 0.05038 77.47)"
+        ]
+      },
+      "accent-dark": {
+        "role": "primary",
+        "displayName": "哑光香槟 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.05678 82.25)",
+          "oklch(26.43% 0.05678 82.25)",
+          "oklch(37.86% 0.05678 82.25)",
+          "oklch(49.29% 0.05678 82.25)",
+          "oklch(60.71% 0.05678 82.25)",
+          "oklch(72.14% 0.05678 82.25)",
+          "oklch(83.57% 0.05678 82.25)",
+          "oklch(95.00% 0.05678 82.25)"
+        ]
+      },
+      "accent-hover-light": {
+        "role": "primary",
+        "displayName": "香槟悬停 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.04711 76.01)",
+          "oklch(26.43% 0.04711 76.01)",
+          "oklch(37.86% 0.04711 76.01)",
+          "oklch(49.29% 0.04711 76.01)",
+          "oklch(60.71% 0.04711 76.01)",
+          "oklch(72.14% 0.04711 76.01)",
+          "oklch(83.57% 0.04711 76.01)",
+          "oklch(95.00% 0.04711 76.01)"
+        ]
+      },
+      "accent-hover-dark": {
+        "role": "primary",
+        "displayName": "香槟悬停 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.04992 80.24)",
+          "oklch(26.43% 0.04992 80.24)",
+          "oklch(37.86% 0.04992 80.24)",
+          "oklch(49.29% 0.04992 80.24)",
+          "oklch(60.71% 0.04992 80.24)",
+          "oklch(72.14% 0.04992 80.24)",
+          "oklch(83.57% 0.04992 80.24)",
+          "oklch(95.00% 0.04992 80.24)"
+        ]
+      },
+      "wash-light": {
+        "role": "neutral",
+        "displayName": "状态洗色 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00000 89.88)",
+          "oklch(26.43% 0.00000 89.88)",
+          "oklch(37.86% 0.00000 89.88)",
+          "oklch(49.29% 0.00000 89.88)",
+          "oklch(60.71% 0.00000 89.88)",
+          "oklch(72.14% 0.00000 89.88)",
+          "oklch(83.57% 0.00000 89.88)",
+          "oklch(95.00% 0.00000 89.88)"
+        ]
+      },
+      "wash-dark": {
+        "role": "neutral",
+        "displayName": "状态洗色 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00700 88.64)",
+          "oklch(26.43% 0.00700 88.64)",
+          "oklch(37.86% 0.00700 88.64)",
+          "oklch(49.29% 0.00700 88.64)",
+          "oklch(60.71% 0.00700 88.64)",
+          "oklch(72.14% 0.00700 88.64)",
+          "oklch(83.57% 0.00700 88.64)",
+          "oklch(95.00% 0.00700 88.64)"
+        ]
+      },
+      "chip-active-bg-light": {
+        "role": "primary",
+        "displayName": "选中色面 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.01959 80.11)",
+          "oklch(26.43% 0.01959 80.11)",
+          "oklch(37.86% 0.01959 80.11)",
+          "oklch(49.29% 0.01959 80.11)",
+          "oklch(60.71% 0.01959 80.11)",
+          "oklch(72.14% 0.01959 80.11)",
+          "oklch(83.57% 0.01959 80.11)",
+          "oklch(95.00% 0.01959 80.11)"
+        ]
+      },
+      "chip-active-bg-dark": {
+        "role": "primary",
+        "displayName": "选中色面 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.01313 81.73)",
+          "oklch(26.43% 0.01313 81.73)",
+          "oklch(37.86% 0.01313 81.73)",
+          "oklch(49.29% 0.01313 81.73)",
+          "oklch(60.71% 0.01313 81.73)",
+          "oklch(72.14% 0.01313 81.73)",
+          "oklch(83.57% 0.01313 81.73)",
+          "oklch(95.00% 0.01313 81.73)"
+        ]
+      },
+      "chip-active-text-light": {
+        "role": "primary",
+        "displayName": "选中文字 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.05237 75.73)",
+          "oklch(26.43% 0.05237 75.73)",
+          "oklch(37.86% 0.05237 75.73)",
+          "oklch(49.29% 0.05237 75.73)",
+          "oklch(60.71% 0.05237 75.73)",
+          "oklch(72.14% 0.05237 75.73)",
+          "oklch(83.57% 0.05237 75.73)",
+          "oklch(95.00% 0.05237 75.73)"
+        ]
+      },
+      "chip-active-text-dark": {
+        "role": "primary",
+        "displayName": "选中文字 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.05517 80.64)",
+          "oklch(26.43% 0.05517 80.64)",
+          "oklch(37.86% 0.05517 80.64)",
+          "oklch(49.29% 0.05517 80.64)",
+          "oklch(60.71% 0.05517 80.64)",
+          "oklch(72.14% 0.05517 80.64)",
+          "oklch(83.57% 0.05517 80.64)",
+          "oklch(95.00% 0.05517 80.64)"
+        ]
+      },
+      "danger-light": {
+        "role": "neutral",
+        "displayName": "警示 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.13898 27.04)",
+          "oklch(26.43% 0.13898 27.04)",
+          "oklch(37.86% 0.13898 27.04)",
+          "oklch(49.29% 0.13898 27.04)",
+          "oklch(60.71% 0.13898 27.04)",
+          "oklch(72.14% 0.13898 27.04)",
+          "oklch(83.57% 0.13898 27.04)",
+          "oklch(95.00% 0.13898 27.04)"
+        ]
+      },
+      "danger-dark": {
+        "role": "neutral",
+        "displayName": "警示 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.08323 28.27)",
+          "oklch(26.43% 0.08323 28.27)",
+          "oklch(37.86% 0.08323 28.27)",
+          "oklch(49.29% 0.08323 28.27)",
+          "oklch(60.71% 0.08323 28.27)",
+          "oklch(72.14% 0.08323 28.27)",
+          "oklch(83.57% 0.08323 28.27)",
+          "oklch(95.00% 0.08323 28.27)"
+        ]
+      },
+      "danger-soft-light": {
+        "role": "neutral",
+        "displayName": "警示色面 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.01940 41.80)",
+          "oklch(26.43% 0.01940 41.80)",
+          "oklch(37.86% 0.01940 41.80)",
+          "oklch(49.29% 0.01940 41.80)",
+          "oklch(60.71% 0.01940 41.80)",
+          "oklch(72.14% 0.01940 41.80)",
+          "oklch(83.57% 0.01940 41.80)",
+          "oklch(95.00% 0.01940 41.80)"
+        ]
+      },
+      "danger-soft-dark": {
+        "role": "neutral",
+        "displayName": "警示色面 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.03140 22.05)",
+          "oklch(26.43% 0.03140 22.05)",
+          "oklch(37.86% 0.03140 22.05)",
+          "oklch(49.29% 0.03140 22.05)",
+          "oklch(60.71% 0.03140 22.05)",
+          "oklch(72.14% 0.03140 22.05)",
+          "oklch(83.57% 0.03140 22.05)",
+          "oklch(95.00% 0.03140 22.05)"
+        ]
+      },
+      "danger-ink-light": {
+        "role": "neutral",
+        "displayName": "警示对比文字 · 亮色",
+        "tonalRamp": [
+          "oklch(15.00% 0.00000 89.88)",
+          "oklch(26.43% 0.00000 89.88)",
+          "oklch(37.86% 0.00000 89.88)",
+          "oklch(49.29% 0.00000 89.88)",
+          "oklch(60.71% 0.00000 89.88)",
+          "oklch(72.14% 0.00000 89.88)",
+          "oklch(83.57% 0.00000 89.88)",
+          "oklch(95.00% 0.00000 89.88)"
+        ]
+      },
+      "danger-ink-dark": {
+        "role": "neutral",
+        "displayName": "警示对比文字 · 暗色",
+        "tonalRamp": [
+          "oklch(15.00% 0.02449 27.55)",
+          "oklch(26.43% 0.02449 27.55)",
+          "oklch(37.86% 0.02449 27.55)",
+          "oklch(49.29% 0.02449 27.55)",
+          "oklch(60.71% 0.02449 27.55)",
+          "oklch(72.14% 0.02449 27.55)",
+          "oklch(83.57% 0.02449 27.55)",
+          "oklch(95.00% 0.02449 27.55)"
+        ]
+      },
+      "reader-stage": {
+        "role": "neutral",
+        "displayName": "阅读舞台",
+        "tonalRamp": [
+          "oklch(15.00% 0.00260 247.97)",
+          "oklch(26.43% 0.00260 247.97)",
+          "oklch(37.86% 0.00260 247.97)",
+          "oklch(49.29% 0.00260 247.97)",
+          "oklch(60.71% 0.00260 247.97)",
+          "oklch(72.14% 0.00260 247.97)",
+          "oklch(83.57% 0.00260 247.97)",
+          "oklch(95.00% 0.00260 247.97)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "dialog-title": {
+        "displayName": "弹窗标题",
+        "purpose": "编辑、管理与确认弹窗标题。"
+      },
+      "toolbar-title": {
+        "displayName": "工具栏标题",
+        "purpose": "书库工具栏标题，移动端局部使用 17px。"
+      },
+      "section-title": {
+        "displayName": "分区标题",
+        "purpose": "继续阅读与全部漫画分区标题。"
+      },
+      "book-title": {
+        "displayName": "书名",
+        "purpose": "单本与系列书名；保留完整标题提示。"
+      },
+      "body": {
+        "displayName": "正文",
+        "purpose": "默认中文界面正文。"
+      },
+      "button": {
+        "displayName": "共享按钮",
+        "purpose": "共享按钮字重和字号；工具栏有紧凑变体。"
+      },
+      "toolbar-control": {
+        "displayName": "工具栏操作",
+        "purpose": "书库工具栏紧凑操作文字。"
+      },
+      "metadata": {
+        "displayName": "书目元数据",
+        "purpose": "封面下的格式、页数与最近阅读进度。"
+      },
+      "sidebar-label": {
+        "displayName": "侧栏分组",
+        "purpose": "功能分组标签，服务实际导航。"
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-sm-light",
+        "value": "0 2px 5px rgba(22, 23, 24, .09)",
+        "purpose": "亮色封面、分段控件选中块、滑块旋钮。"
+      },
+      {
+        "name": "shadow-sm-dark",
+        "value": "0 2px 6px rgba(0, 0, 0, .2)",
+        "purpose": "暗色封面、分段控件选中块、滑块旋钮。"
+      },
+      {
+        "name": "shadow-md-light",
+        "value": "0 5px 18px rgba(22, 23, 24, .12)",
+        "purpose": "亮色封面悬停、普通卡片与阅读控制条。"
+      },
+      {
+        "name": "shadow-md-dark",
+        "value": "0 5px 20px rgba(0, 0, 0, .28)",
+        "purpose": "暗色封面悬停、普通卡片与阅读控制条。"
+      },
+      {
+        "name": "shadow-lg-light",
+        "value": "0 14px 48px rgba(22, 23, 24, .2)",
+        "purpose": "亮色弹窗、菜单、侧栏抽屉与设置面板。"
+      },
+      {
+        "name": "shadow-lg-dark",
+        "value": "0 16px 48px rgba(0, 0, 0, .4)",
+        "purpose": "暗色弹窗、菜单、侧栏抽屉与设置面板。"
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.22, 1, .36, 1)",
+        "purpose": "现有卡片、导航与视图过渡曲线。"
+      },
+      {
+        "name": "ease-spring",
+        "value": "cubic-bezier(.32, .72, 0, 1)",
+        "purpose": "现有开关位移曲线。"
+      },
+      {
+        "name": "state-fast",
+        "value": "150ms",
+        "purpose": "翻译区域现有状态边线与背景。"
+      },
+      {
+        "name": "state-standard",
+        "value": "180ms",
+        "purpose": "书架封面、导航、图标控件与阅读控件反馈。"
+      },
+      {
+        "name": "state-color",
+        "value": "200ms",
+        "purpose": "背景、文字、搜索焦点与视图进入/离开。"
+      },
+      {
+        "name": "press",
+        "value": "120ms",
+        "purpose": "按钮与图标控件按下缩放。"
+      },
+      {
+        "name": "segmented",
+        "value": "220ms",
+        "purpose": "现有分段控件背景、文字与阴影。"
+      },
+      {
+        "name": "retained-reader",
+        "value": "250ms",
+        "purpose": "保留的开关与阅读进度反馈。"
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.001ms",
+        "purpose": "prefers-reduced-motion 时全局动画与过渡的覆盖时长。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "library-drawer-max",
+        "value": "1023px"
+      },
+      {
+        "name": "library-mobile-max",
+        "value": "767px"
+      },
+      {
+        "name": "reader-compact-max",
+        "value": "720px"
+      },
+      {
+        "name": "reader-small-max",
+        "value": "460px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "主操作按钮",
+      "kind": "button",
+      "refersTo": "button-primary-light",
+      "description": "共享的香槟色主按钮；44px 最小高度，书库工具栏另有 36px 局部变体。",
+      "html": "<button class=\"ds-primary\" type=\"button\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5v14\"/><path d=\"M5 12h14\"/></svg>选择文件导入</button>",
+      "css": ".ds-primary{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;font-family:var(--font-sans,-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif);font-size:.9rem;font-weight:600;line-height:1.5;min-height:44px;padding:.55rem 1rem;color:var(--accent-ink,#f7f6f2);background:var(--accent,#806c4e);border:1px solid var(--accent,#806c4e);border-radius:var(--r-md,8px);cursor:pointer;white-space:nowrap;transition:transform .12s var(--ease,cubic-bezier(.22,1,.36,1)),background .2s ease,color .2s ease,border-color .2s ease;} .ds-primary:hover{background:var(--accent-soft,#705d42);}.ds-primary:active{transform:scale(.98);}.ds-primary:disabled{opacity:.4;cursor:not-allowed;transform:none;}.ds-primary:focus-visible{outline:2px solid var(--accent,#806c4e);outline-offset:2px;}@media(prefers-reduced-motion:reduce){.ds-primary{transition-duration:.001ms!important;animation-duration:.001ms!important;}}"
+    },
+    {
+      "name": "书库搜索",
+      "kind": "input",
+      "refersTo": "search-light",
+      "description": "36px 最小高度的紧凑搜索；聚焦时使用香槟边线和柔和扩散环。",
+      "html": "<label class=\"ds-search\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input class=\"ds-search-input\" type=\"search\" aria-label=\"搜索漫画\" placeholder=\"搜索书名…\" /></label>",
+      "css": ".ds-search{display:inline-flex;align-items:center;gap:.5rem;min-height:36px;padding:6px 11px;width:min(32vw,280px);min-width:160px;border:1px solid var(--line,#d8d6cf);border-radius:var(--r-md,8px);background:var(--canvas,#eeede9);color:var(--text-dim,#6a6862);transition:border-color .2s ease,box-shadow .2s ease;}.ds-search:focus-within{border-color:var(--accent,#806c4e);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent,#806c4e) 18%,transparent);}.ds-search-input{min-width:0;width:100%;background:transparent;border:0;color:var(--text,#252525);font-family:var(--font-sans,-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif);font-size:13px;line-height:1.5;caret-color:var(--accent,#806c4e);}.ds-search-input::placeholder{color:var(--text-dim,#6a6862);}.ds-search-input:focus-visible{outline:2px solid var(--accent,#806c4e);outline-offset:2px;}@media(max-width:767px){.ds-search{width:100%;}}@media(prefers-reduced-motion:reduce){.ds-search{transition-duration:.001ms!important;animation-duration:.001ms!important;}}"
+    },
+    {
+      "name": "侧栏导航条目",
+      "kind": "nav",
+      "refersTo": "sidebar-item",
+      "description": "40px 最小高度；当前书架以暖选中色面和文字表示。",
+      "html": "<nav class=\"ds-nav\" aria-label=\"书库\"><button class=\"ds-nav-item ds-nav-active\" type=\"button\" aria-pressed=\"true\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/></svg><span class=\"ds-nav-label\">全部漫画</span><span class=\"ds-nav-count\">12</span></button><button class=\"ds-nav-item\" type=\"button\" aria-pressed=\"false\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/></svg><span class=\"ds-nav-label\">未开始</span><span class=\"ds-nav-count\">4</span></button></nav>",
+      "css": ".ds-nav{width:196px;font-family:var(--font-sans,-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif);font-size:14px;line-height:1.5;}.ds-nav-item{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:8px 11px;margin:2px 0;border:0;border-radius:8px;background:transparent;color:var(--text-dim,#6a6862);font:inherit;text-align:left;cursor:pointer;transition:background .18s var(--ease,cubic-bezier(.22,1,.36,1)),color .18s var(--ease,cubic-bezier(.22,1,.36,1));}.ds-nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.ds-nav-count{margin-left:auto;font-size:11px;font-variant-numeric:tabular-nums;}.ds-nav-item:hover{background:var(--wash,rgba(37,37,37,.055));color:var(--text,#252525);}.ds-nav-active{background:var(--chip-active-bg,#e3dbce);color:var(--chip-active-text,#695436);font-weight:600;}.ds-nav-item:focus-visible{outline:2px solid var(--accent,#806c4e);outline-offset:2px;}@media(prefers-reduced-motion:reduce){.ds-nav-item{transition-duration:.001ms!important;animation-duration:.001ms!important;}}"
+    },
+    {
+      "name": "选中筛选标签",
+      "kind": "chip",
+      "refersTo": "chip-active-light",
+      "description": "筛选摘要中的 32px 最小高度变体；保留文本与关闭图标。",
+      "html": "<button class=\"ds-filter\" type=\"button\" aria-label=\"移除已读筛选\">已读<svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg></button>",
+      "css": ".ds-filter{display:inline-flex;align-items:center;gap:.3rem;min-height:32px;padding:4px 8px;font-family:var(--font-sans,-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif);font-size:12px;font-weight:600;line-height:1.5;letter-spacing:-.01em;background:var(--chip-active-bg,#e3dbce);color:var(--chip-active-text,#695436);border:1px solid transparent;border-radius:var(--r-md,8px);cursor:pointer;transition:background .2s ease,color .2s ease;}.ds-filter:hover{background:var(--wash,rgba(37,37,37,.055));}.ds-filter:focus-visible{outline:2px solid var(--accent,#806c4e);outline-offset:2px;}@media(prefers-reduced-motion:reduce){.ds-filter{transition-duration:.001ms!important;animation-duration:.001ms!important;}}"
+    },
+    {
+      "name": "单本书架卡片",
+      "kind": "card",
+      "refersTo": "comic-cover-light",
+      "description": "3:4 封面和轻量元数据；此自包含样例使用实现已有的缺失封面 SVG 状态。",
+      "html": "<article class=\"ds-book\"><button class=\"ds-book-body\" type=\"button\" aria-label=\"打开 示例书目\"><div class=\"ds-book-cover\"><svg width=\"36\" height=\"36\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/></svg></div><div class=\"ds-book-info\"><h3 class=\"ds-book-title\" title=\"示例书目\">示例书目</h3><p class=\"ds-book-meta\">图片 · 128 页</p></div></button></article>",
+      "css": ".ds-book{width:160px;min-width:0;color:var(--text,#252525);font-family:var(--font-sans,-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif);}.ds-book-body{display:block;width:100%;padding:0;text-align:left;color:inherit;background:transparent;border:0;border-radius:var(--r-md,8px);font:inherit;cursor:pointer;}.ds-book-cover{display:grid;place-items:center;width:100%;aspect-ratio:3/4;overflow:hidden;border-radius:var(--r-sm,6px);background:var(--surface-2,#e6e4de);color:var(--text-dim,#6a6862);box-shadow:var(--shadow-sm,0 2px 5px rgba(22,23,24,.09));transition:transform .18s var(--ease,cubic-bezier(.22,1,.36,1)),box-shadow .18s var(--ease,cubic-bezier(.22,1,.36,1));}.ds-book-body:hover .ds-book-cover{transform:translateY(-2px);box-shadow:var(--shadow-md,0 5px 18px rgba(22,23,24,.12));}.ds-book-info{padding-top:10px;}.ds-book-title{margin:0;padding-right:32px;font-size:13px;font-weight:600;line-height:20px;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.ds-book-meta{margin:3px 0 0;font-size:11px;line-height:18px;color:var(--text-dim,#6a6862);}.ds-book-body:focus-visible{outline:2px solid var(--accent,#806c4e);outline-offset:2px;}@media(prefers-reduced-motion:reduce){.ds-book-cover{transition-duration:.001ms!important;animation-duration:.001ms!important;}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "macOS 本地书库",
+    "overview": "以 macOS Books / Finder 的本地书库为参照，MangaReader 使用石墨灰、暖灰与少量哑光香槟色。中文内容、系统字体与安静的控件共同服务于找书和继续阅读；漫画封面承担主要视觉表现。\n\n界面保持桌面优先的工具密度，用中性色面、细边线与柔和阴影组织层次。这里记录的是已实现的 Vue 前端；Tauri 原生窗口栏保持原样。阅读器沿用既有布局，只共享配色与基础控件语言。",
+    "keyCharacteristics": [
+      "封面优先，单本与系列使用统一的竖向比例。",
+      "紧凑的系统字体层级，中文标签直接说明操作。",
+      "平静的中性色面，香槟色标识主操作、选中状态与阅读进度。",
+      "桌面分栏与独立滚动，窄屏抽屉和两列书架。",
+      "轻微的状态反馈、清晰键盘焦点与减少动态效果支持。"
+    ],
+    "rules": [
+      {
+        "name": "The Cover First Rule",
+        "body": "让真实漫画封面承担视觉表现；香槟色用于操作、选中状态与进度，不铺成整片书库背景。",
+        "section": "colors"
+      },
+      {
+        "name": "The Shared Type Rule",
+        "body": "界面标题、正文与控件共享已批准的系统字体栈，不另造展示字体；用尺寸和字重区分层级。",
+        "section": "typography"
+      },
+      {
+        "name": "The Uniform Shelf Rule",
+        "body": "单本封面与系列封面保持同一竖向比例；系列只增加轻薄叠页与话数提示。",
+        "section": "layout"
+      },
+      {
+        "name": "The Quiet Depth Rule",
+        "body": "静止书库用色面和细边线分区；柔和阴影用于封面与浮层，封面悬停仅作轻微上移。",
+        "section": "elevation"
+      },
+      {
+        "name": "The Visible Actions Rule",
+        "body": "长内容弹窗必须让关闭和确认操作保持可见，并让正文在可用高度内独立或容器内滚动。",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "Do 使用同一套亮色、暗色语义变量，并保留用户选择与跟随系统的行为。",
+      "Do 使用真实漫画封面，缺失封面时保留中性色面和内联 SVG 书本占位。",
+      "Do 保持单本、系列的统一封面比例及两列移动书架。",
+      "Do 保持键盘焦点、Escape 关闭、焦点限制与关闭后的焦点恢复。",
+      "Do 让长文件路径换行，让弹窗内容滚动且操作可见。",
+      "Do 将阅读器现有布局与玻璃控制条视作保留的阅读场景，不据此重排书库。"
+    ],
+    "donts": [
+      "Don't 为单本与系列采用不同封面比例或给系列加厚重装饰外框。",
+      "Don't 将主操作色扩展成高饱和大面积装饰、硬偏移阴影或装饰渐变。",
+      "Don't 增加大型展示标题、装饰性眉题或独立的展示字体。",
+      "Don't 将整页滚动替代当前书库主内容的独立滚动。",
+      "Don't 让窄屏弹窗或长路径遮住关闭、取消、确认操作。",
+      "Don't 用文档示例、QA 书目或占位图片替换用户实际书库内容。"
+    ]
+  }
+}

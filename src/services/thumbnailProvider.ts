@@ -1,6 +1,5 @@
 import type { Comic, ReaderFile } from '../types'
-import { readFile } from '@tauri-apps/plugin-fs'
-import { readBrowserPage } from './browserPageCache'
+import { readerFileBlob } from './readerFiles'
 import { abortError, createTaskQueue, waitWithSignal } from '../utils/taskQueue'
 
 export interface ThumbnailProvider {
@@ -42,20 +41,6 @@ export function createThumbnailProvider(comic: Comic, files: ReaderFile[]): Thum
     return url
   }
 
-  async function sourceBlob(source: ReaderFile): Promise<Blob> {
-    if (source.kind === 'file') return source.file
-    if (source.kind === 'fsa-handle' || source.kind === 'cached-page') {
-      const file = source.kind === 'cached-page' ? await readBrowserPage(source.comicId, source.pageIndex) : await source.handle.getFile()
-      return file
-    }
-    if (source.kind === 'native-resource') {
-      const response = await fetch(source.documentUrl || source.url)
-      if (!response.ok) throw new Error('读取页面失败')
-      return response.blob()
-    }
-    const bytes = await readFile(source.path)
-    return new Blob([bytes], { type: source.type })
-  }
 
   async function canvasUrl(page: number, canvas: HTMLCanvasElement, signal: AbortSignal) {
     const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('缩略图生成失败')), 'image/webp', 0.72))
@@ -67,7 +52,7 @@ export function createThumbnailProvider(comic: Comic, files: ReaderFile[]): Thum
     if (!source) throw new Error('页面不存在')
     check(signal)
     if (source.kind === 'native-resource') return source.thumbnailUrl || source.url
-    const blob = await sourceBlob(source)
+    const blob = await readerFileBlob(source, signal)
     check(signal)
     const bitmap = await createImageBitmap(blob)
     const canvas = document.createElement('canvas')
@@ -90,7 +75,7 @@ export function createThumbnailProvider(comic: Comic, files: ReaderFile[]): Thum
     pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
     const source = files[0]
     if (!source) throw new Error('PDF 来源不存在')
-    const input = source.kind === 'native-resource' ? { url: source.documentUrl || source.url } : { data: await (await sourceBlob(source)).arrayBuffer() }
+    const input = source.kind === 'native-resource' ? { url: source.documentUrl || source.url } : { data: await (await readerFileBlob(source)).arrayBuffer() }
     if (closed) throw abortError()
     const base = import.meta.env.BASE_URL
     pdfTask = pdfjs.getDocument({

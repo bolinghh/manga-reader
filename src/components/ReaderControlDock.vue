@@ -18,7 +18,6 @@ const fitLabel = (fit: ReaderUiState['fit']) =>
 
 <template>
   <div class="reader-control-dock glass-bar pointer-events-auto" aria-label="阅读显示控制">
-    <span class="reader-dock-label" aria-hidden="true">TYPE / TOOL</span>
     <div class="reader-control-group" aria-label="缩放">
       <button class="dock-icon-button" title="缩小" aria-label="缩小" @click="emit('zoom', -0.2)">
         <Icon name="minus" :size="17" />

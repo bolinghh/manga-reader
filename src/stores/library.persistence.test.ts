@@ -43,6 +43,20 @@ async function readBytes(file: File) {
 }
 
 describe('browser library source persistence', () => {
+  it('preserves automatic spread settings across reloads and metadata backups', async () => {
+    const library = await freshLibrary()
+    const comic = await library.addComic({ title: '跨页设置', format: 'images', source: { type: 'native-dir', rootPath: 'C:/spread', pagePaths: ['C:/spread/1.png'], status: 'available' } })
+    await library.setAutoSpread(comic.id, true)
+    const reloaded = await freshLibrary()
+    expect(reloaded.comics.find(c => c.id === comic.id)?.autoSpread).toBe(true)
+    const backup = await reloaded.exportMetadata()
+    expect(backup.comics[0].autoSpread).toBe(true)
+    await reloaded.clearAll()
+    await reloaded.restoreMetadata(backup)
+    expect(reloaded.comics[0].autoSpread).toBe(true)
+    await reloaded.setAutoSpread(comic.id, false)
+    expect((await freshLibrary()).comics[0].autoSpread).toBe(false)
+  })
   beforeEach(async () => {
     vi.stubGlobal('Image', FailingImage)
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-cover')

@@ -23,7 +23,7 @@ image = { version = "0.24.9", default-features = false, features = ["jpeg", "png
 notify = "6.1"
 natord = "1.0"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "system-proxy"] }
-tokio = { version = "1", features = ["sync", "macros"] }
+tokio = { version = "1", features = ["sync", "macros", "time"] }
 
 [profile.release]
 panic = "abort"

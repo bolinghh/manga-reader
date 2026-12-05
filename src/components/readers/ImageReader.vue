@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import type { Comic, ReaderFile, ReaderUiState } from '../../types'
-import { readFile } from '@tauri-apps/plugin-fs'
+import { useImagePageUrls } from '../../composables/useImagePageUrls'
 import { useReadingSettings } from '../../stores/settings'
 import { useLibrary } from '../../stores/library'
 import { sharpenFileToUrl } from '../../utils/sharpen'
 import { pagedIndexFromWebtoon, webtoonWindow, FenwickTree } from '../../utils/readerState'
-import { autoCropFileToUrl } from '../../utils/autoCrop'
 import TranslationLayer from '../TranslationLayer.vue'
 import type { TranslationActivation, TranslationLayerState, TranslationRect, TranslationSelection } from '../../types/translation'
 import { frameFromBlob, throwIfAborted } from '../../utils/translationImage'
-import { readBrowserPage } from '../../services/browserPageCache'
 
 const props = defineProps<{ comic: Comic; files: ReaderFile[]; initialPage?: number | null; translation?: TranslationLayerState }>()
 const emit = defineEmits<{
@@ -25,99 +23,26 @@ const emit = defineEmits<{
 const total = props.files.length
 // 初始页: 从书签进入时携带 initialPage, 否则用上次阅读进度 lastPosition
 const startPage = props.initialPage && props.initialPage >= 1 ? Math.min(props.initialPage, total) : (props.comic.lastPosition || 1)
-const urlCache = reactive(new Map<number, string>())
-const urlPending = new Map<number, Promise<string>>()
-const objectUrls = new Set<number>()
 type PageFrame = { index: number; url: string }
 // Decode the actual incoming DOM images before switching the complete spread.
 const pageBuffers = shallowRef<PageFrame[][]>([[], []])
 const activeBuffer = ref(0)
 const bufferImages = [new Map<number, HTMLImageElement>(), new Map<number, HTMLImageElement>()]
 const preloadImages = new Map<number, { url: string; image: HTMLImageElement; ready: Promise<void> }>()
-const retiredUrls = new Set<string>()
 const pageLoading = ref(false)
 const loadingHint = ref(false)
 const pageError = ref('')
 let loadingHintTimer: number | undefined
 let pageGeneration = 0
-let sourceGeneration = 0
 let disposed = false
 function holdsUrl(url: string) { return pageBuffers.value.some((pages) => pages.some((page) => page.url === url)) }
-function flushRetiredUrls() {
-  for (const url of retiredUrls) {
-    if (!holdsUrl(url)) { URL.revokeObjectURL(url); retiredUrls.delete(url) }
-  }
-}
-function urlFor(i: number): string {
-  return i < 0 || i >= props.files.length ? '' : (urlCache.get(i) || '')
-}
-async function ensurePageUrl(i: number): Promise<string> {
-  if (i < 0 || i >= props.files.length) return ''
-  const cached = urlCache.get(i)
-  if (cached) return cached
-  const pending = urlPending.get(i)
-  if (pending) return pending
-  const generation = sourceGeneration
-  const task: Promise<string> = (async () => {
-    const source = props.files[i]
-    let url = ''
-    let objectUrl = false
-    if (props.comic.autoCrop) {
-      url = await autoCropFileToUrl(await materialize(i))
-      objectUrl = true
-    } else if (source.kind === 'native-resource') {
-      url = source.url
-    } else if (source.kind === 'native-path') {
-      url = URL.createObjectURL(await materialize(i))
-      objectUrl = true
-    } else {
-      const file = await materialize(i)
-      url = URL.createObjectURL(file)
-      objectUrl = true
-    }
-    // A late handle read from an obsolete jump must not resurrect an out-of-window page.
-    if (disposed || generation !== sourceGeneration || !inActiveRange(i)) {
-      if (objectUrl) URL.revokeObjectURL(url)
-      return ''
-    }
-    urlCache.set(i, url)
-    if (objectUrl) objectUrls.add(i)
-    return url
-  })().finally(() => { if (urlPending.get(i) === task) urlPending.delete(i) })
-  urlPending.set(i, task)
-  return task
-}
-function releaseUrl(i: number) {
-  const u = urlCache.get(i)
-  if (u) {
-    if (objectUrls.has(i)) {
-      if (holdsUrl(u)) retiredUrls.add(u)
-      else URL.revokeObjectURL(u)
-    }
-    objectUrls.delete(i)
-    urlCache.delete(i)
-    preloadImages.delete(i)
-    loadedPages.delete(i)
-  }
-}
-function releaseAllUrls() {
-  for (const i of [...urlCache.keys()]) releaseUrl(i)
-  preloadImages.clear()
-  flushRetiredUrls()
-}
-async function materialize(i: number): Promise<File> {
-  const source = props.files[i]
-  if (source.kind === 'file') return source.file
-  if (source.kind === 'cached-page') return readBrowserPage(source.comicId, source.pageIndex)
-  if (source.kind === 'fsa-handle') return source.handle.getFile()
-  if (source.kind === 'native-resource') {
-    const blob = await (await fetch(source.url)).blob()
-    return new File([blob], source.name, { type: source.type })
-  }
-  const bytes = await readFile(source.path)
-  const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-  return new File([data], source.name, { type: source.type })
-}
+const pageSources = useImagePageUrls({
+  files: () => props.files, autoCrop: () => !!props.comic.autoCrop, disposed: () => disposed,
+  holdsUrl, inActiveRange,
+  onRelease: index => { preloadImages.delete(index); loadedPages.delete(index) },
+  onClear: () => preloadImages.clear(),
+})
+const { urlCache, urlFor, ensurePageUrl, releaseUrl, releaseAllUrls, flushRetiredUrls, materialize } = pageSources
 const settings = useReadingSettings()
 const lib = useLibrary()
 
@@ -871,9 +796,7 @@ watch(() => props.comic.autoSpread, () => {
   }
 })
 watch(() => props.comic.autoCrop, () => {
-  sourceGeneration++
-  urlPending.clear()
-  releaseAllUrls()
+  pageSources.invalidate()
   loadedPages.clear()
   if (readMode.value === 'webtoon') updateWindow(currentIndex.value)
   else ensurePageModeSources()

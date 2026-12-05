@@ -12,29 +12,64 @@ fn local_port(endpoint: &str) -> Result<u16, String> {
     let port = url.port_or_known_default().filter(|port| *port > 0).ok_or("OCR 端口无效。")?;
     Ok(port)
 }
-#[tauri::command]
-pub fn start_local_ocr(app: tauri::AppHandle, endpoint: String) -> Result<(), String> {
-    let port = local_port(&endpoint)?;
+fn start_process(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
     let mut running = child().lock().map_err(|_| "无法检查 OCR 进程。")?;
     if let Some((process, active_port)) = running.as_mut() {
         if process.try_wait().map_err(|_| "无法检查 OCR 进程。")?.is_none() {
             return if *active_port == port { Ok(()) } else { Err(format!("OCR 已在本机 {active_port} 端口运行，请使用原地址或重新启动应用后更换端口。")) };
         }
     }
-    let root = if cfg!(debug_assertions) { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ocr") } else { app.path().resource_dir().map_err(|_| "无法定位 OCR 文件。")?.join("ocr") };
-    let data_root = app.path().app_data_dir().map_err(|_| "无法定位 OCR 运行环境。")?.join("ocr");
-    let python = [root.join(".venv/Scripts/python.exe"), data_root.join(".venv/Scripts/python.exe")].into_iter().find(|path| path.is_file()).ok_or("尚未安装 OCR 运行环境，请先运行 OCR 安装脚本。")?;
-    let script = root.join("ocr_server.py");
-    if !script.is_file() { return Err("缺少 OCR 服务文件，请重新安装应用。".into()) }
-    let mut command = Command::new(python);
-    command.arg(script).arg("--port").arg(port.to_string()).current_dir(&root).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if !cfg!(debug_assertions) { command.env("MANGAREADER_OCR_MODELS", data_root.join("models")); }
+    let resource_root = app.path().resource_dir().map_err(|_| "无法定位 OCR 文件。")?;
+    let dev_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ocr");
+    let root = resource_root.join("ocr-runtime");
+    let data_root = app.path().app_data_dir().map_err(|_| "无法定位 OCR 数据目录。")?.join("ocr");
+    let bundled = root.join("mangareader-ocr.exe");
+    let mut command = if !cfg!(debug_assertions) || bundled.is_file() {
+        if !bundled.is_file() || !root.join("models/manifest.json").is_file() { return Err("内置 OCR 组件缺失，请重新安装 MangaReader。".into()) }
+        let mut command = Command::new(bundled);
+        command.current_dir(&root).env("MANGAREADER_OCR_BUNDLED_MODELS", root.join("models"));
+        command
+    } else {
+        let python = dev_root.join(".venv/Scripts/python.exe");
+        if !python.is_file() { return Err("开发环境尚未准备 OCR，请运行 ocr/setup-ocr.cmd。".into()) }
+        let mut command = Command::new(python);
+        command.arg(dev_root.join("ocr_server.py")).current_dir(&dev_root).env("MANGAREADER_OCR_BUNDLED_MODELS", dev_root.join("models"));
+        command
+    };
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|_| format!("本机 {port} 端口已被其他程序占用，请修改 OCR 地址的端口后重试。"))?;
+    drop(listener);
+    command.arg("--port").arg(port.to_string()).env("MANGAREADER_OCR_MODELS", data_root.join("models")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)] {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    *running = Some((command.spawn().map_err(|_| "无法启动 OCR，请检查 Python 运行环境。")?, port));
+    *running = Some((command.spawn().map_err(|_| "无法启动 OCR，请检查运行组件或重新安装应用。")?, port));
     Ok(())
+}
+#[tauri::command]
+pub async fn start_local_ocr(app: tauri::AppHandle, endpoint: String) -> Result<(), String> {
+    let port = local_port(&endpoint)?;
+    let client = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(2)).build().map_err(|_| "无法检测 OCR 服务。")?;
+    let url = format!("http://127.0.0.1:{port}/health");
+    // Reuse a compatible manually started service without taking ownership of it.
+    if let Ok(response) = client.get(&url).send().await {
+        if let Ok(value) = response.json::<serde_json::Value>().await {
+            if value["ok"] == true && value["protocolVersion"].as_u64().unwrap_or(0) >= 2 && value["typesettingGeometry"] == true { return Ok(()) }
+        }
+    }
+    start_process(&app, port)?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(response) = client.get(&url).send().await {
+            if let Ok(value) = response.json::<serde_json::Value>().await { if value["ok"] == true && value["protocolVersion"].as_u64().unwrap_or(0) >= 2 { return Ok(()) } }
+        }
+        {
+            let mut running = child().lock().map_err(|_| "无法检查 OCR 进程。")?;
+            if let Some((process, _)) = running.as_mut() { if process.try_wait().map_err(|_| "无法检查 OCR 进程。")?.is_some() { return Err("OCR 启动失败，请检查内置组件或重新安装应用。".into()) } }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    Err("OCR 启动超时，请稍后重试。".into())
 }
 pub fn stop_owned_ocr() { if let Ok(mut value) = child().lock() { if let Some((mut process, _port)) = value.take() { let _ = process.kill(); let _ = process.wait(); } } }
 #[cfg(test)]

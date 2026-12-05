@@ -1,4 +1,16 @@
 export interface TranslationRect { x: number; y: number; width: number; height: number }
+export interface TranslationPoint { x: number; y: number }
+export interface TypesettingGeometry {
+  safe: boolean; reason?: string; textPolygons?: TranslationPoint[][]; bubblePolygon?: TranslationPoint[]
+  layoutRect?: TranslationRect; padding?: number
+  bgColor?: string; fgColor?: string; strokeColor?: string; direction?: 'h' | 'v'; angle?: number
+  eraseMode?: 'fill' | 'inpaint'; inpaintPatch?: string; patchRect?: TranslationRect
+}
+export interface TypesettingEdit {
+  key: string; comicId: string; recordKey: string; pageIndex: number; blockId: string; source: string
+  translation?: string; eraseRect?: TranslationRect; layoutRect?: TranslationRect; fontSize?: number; skip?: boolean
+  direction?: 'auto' | 'h' | 'v'; bgColor?: string; fgColor?: string
+}
 
 export interface TranslationBlock {
   id: string
@@ -6,11 +18,26 @@ export interface TranslationBlock {
   translation: string
   rect: TranslationRect
   uncertain: boolean
+  typesetting?: TypesettingGeometry
+}
+
+export interface OptionalPackStatus {
+  id: 'ctd' | 'lama'
+  name: string
+  description: string
+  bytes: number
+  installed: boolean
+  state: 'not_installed' | 'downloading' | 'ready' | 'error'
+  stage: string
+  downloadedBytes: number
+  totalBytes: number
 }
 
 export interface TranslationConfig {
-  provider: 'mymemory' | 'tencent' | 'deepl' | 'libretranslate' | 'compatible'
+  provider: 'mymemory' | 'tencent' | 'deepl' | 'libretranslate' | 'compatible' | 'indextranslate'
   ocrEndpoint: string
+  ocrDetector?: 'auto' | 'rapidocr' | 'ctd'
+  ocrInpainter?: 'auto' | 'telea' | 'lama'
   endpoint: string
   model: string
   apiKey: string
@@ -52,4 +79,7 @@ export interface TranslationLayerState {
   selecting: boolean
   pages: Record<number, TranslationBlock[]>
   activeId: string | null
+  displayMode?: 'point' | 'typeset'
+  edits?: Record<number, Record<string, TypesettingEdit>>
+  targetLanguage?: string
 }

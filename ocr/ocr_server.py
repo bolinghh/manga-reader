@@ -11,8 +11,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 from tencent_bridge import BridgeError, forward_tencent
 from ocr_layout import result_blocks
+from ocr_models import manage_optional_pack, optional_packs_status
+from ocr_preprocess import run_ocr_with_preprocessing
 
 MODEL_DIR = Path(os.environ.get("MANGAREADER_OCR_MODELS", str(Path(__file__).resolve().parent / "models")))
+BUNDLED_MODELS = Path(os.environ.get("MANGAREADER_OCR_BUNDLED_MODELS", str(MODEL_DIR)))
 ENGINES = OrderedDict()
 ENGINE_LOCK = threading.Lock()
 MODEL_STATUS = {}
@@ -50,8 +53,9 @@ def get_engine(language):
     if name in ENGINES:
         ENGINES.move_to_end(name)
         return ENGINES[name]
+    model_root = BUNDLED_MODELS if language in ("ja", "en", "zh-Hans") else MODEL_DIR
     engine = RapidOCR(params={
-        "Global.model_root_dir": str(MODEL_DIR),
+        "Global.model_root_dir": str(model_root),
         "Global.text_score": 0.45,
         "Global.log_level": "warning",
         "Det.ocr_version": OCRVersion.PPOCRV5,
@@ -87,13 +91,16 @@ def decode_image(value):
 def recognize(body):
     if body.get("language") not in LANGUAGES or body.get("readingDirection") not in ("ltr", "rtl"):
         raise ValueError("Invalid language or reading direction")
+    detector = body.get("detector", "auto")
+    inpainter = body.get("inpainter", "auto")
+    if detector not in ("auto", "rapidocr", "ctd") or inpainter not in ("auto", "telea", "lama"):
+        raise ValueError("Invalid detector or inpainter mode")
     image = decode_image(body.get("image"))
-    import numpy as np
     with ENGINE_LOCK:
-        result = get_engine(body["language"])(np.asarray(image))
+        result = run_ocr_with_preprocessing(get_engine(body["language"]), image, detector=detector)
     with STATUS_LOCK:
         MODEL_STATUS[LANGUAGES[body["language"]]] = {"state": "ready", "stage": "模型已就绪"}
-    return {"blocks": result_blocks(result, image, body["readingDirection"], body["language"])}
+    return {"blocks": result_blocks(result, image, body["readingDirection"], body["language"], raw_mask=getattr(result, "raw_mask", None), inpainter=inpainter)}
 
 
 def allowed_origin(origin):
@@ -140,7 +147,13 @@ class Handler(BaseHTTPRequestHandler):
             import rapidocr, onnxruntime, PIL  # noqa: F401
             with STATUS_LOCK:
                 models = dict(MODEL_STATUS)
-            self.write_json(200, {"ok": True, "engine": "RapidOCR 3.9.2 / ONNX Runtime CPU", "languages": list(LANGUAGES), "models": models, "translationRelay": True, "modelPreparation": True})
+            self.write_json(200, {
+                "ok": True, "protocolVersion": 2, "typesettingGeometry": True,
+                "panelSorting": True, "colorBubbles": True, "verticalTypesetting": True,
+                "optionalEnhancements": True, "optionalPacks": optional_packs_status(),
+                "engine": "RapidOCR 3.9.2 / ONNX Runtime CPU", "languages": list(LANGUAGES),
+                "models": models, "translationRelay": True, "modelPreparation": True,
+            })
         except ImportError:
             self.write_json(503, {"ok": False, "error": "Run setup-ocr.cmd first"})
 
@@ -157,7 +170,12 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("Expected JSON object")
-            self.write_json(200, forward_tencent(body) if self.path == "/translate/tencent" else prepare_model(body.get("language")) if self.path == "/models/prepare" else recognize(body))
+            response_data = (
+                forward_tencent(body) if self.path == "/translate/tencent"
+                else (manage_optional_pack(body.get("pack"), body.get("action", "download")) if "pack" in body else prepare_model(body.get("language"))) if self.path == "/models/prepare"
+                else recognize(body)
+            )
+            self.write_json(200, response_data)
         except BridgeError as error:
             self.write_json(400 if error.code == "invalid_request" else 502, {"bridgeError": error.code})
         except (ValueError, TypeError, OSError):

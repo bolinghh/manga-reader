@@ -32,10 +32,9 @@ const emit = defineEmits<{
     </button>
 
     <div class="min-w-0 flex-1 px-1">
-      <div class="reader-bar-kicker mb-0.5 font-[var(--font-condensed)] text-[10px] font-bold tracking-[0.14em] text-[color:var(--accent)]">CURRENT EDITION</div>
       <div class="truncate text-sm font-semibold text-[color:var(--text)]" :title="title">{{ title }}</div>
       <div class="reader-bar-format mt-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-[color:var(--text-dim)]">
-        {{ format === 'pdf' ? 'PDF DOCUMENT' : 'IMAGE COMIC' }}
+        {{ format === 'pdf' ? 'PDF' : '图片漫画' }}
       </div>
     </div>
 

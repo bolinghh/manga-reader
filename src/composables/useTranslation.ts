@@ -1,10 +1,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import type { Comic, ReaderController } from '../types'
-import type { TranslationActivation, TranslationConfig, TranslationLayerState, TranslationRecord, TranslationRect, TranslationSelection } from '../types/translation'
+import type { TranslationActivation, TranslationConfig, TranslationLayerState, TranslationRecord, TranslationRect, TranslationSelection, TypesettingEdit } from '../types/translation'
 import { useTranslationSettings } from '../stores/translation'
 import { useTranslationJobs } from '../stores/translationJobs'
 import { clearBookTranslations, getBookLanguages, getTranslationCache, getRecognitionCache, saveBookLanguages, saveTranslationCache, saveRecognitionCache, recognitionCacheKey } from '../services/translationCache'
-import { translateBlocks } from '../services/translation'
+import { recognizeTranslation, translateBlocks } from '../services/translation'
+import { getTypesettingEdits, saveTypesettingEdit, resetTypesettingEdit } from '../services/translationCache'
+import { mergeTypesettingGeometry } from '../services/typesettingGeometry'
 import { pageTranslationKey, translatePageTask } from '../services/translationTask'
 import { validateTranslationConfig } from '../services/translationProviders'
 import { throwIfAborted } from '../utils/translationImage'
@@ -15,12 +17,14 @@ export function useTranslation(comic: () => Comic, reader: Ref<ReaderController 
   const enabled = ref(false), sidebarOpen = ref(false), selecting = ref(false), configOpen = ref(false)
   const sourceLanguage = ref('ja'), targetLanguage = ref('zh-Hans')
   const records = ref<Record<number, TranslationRecord>>({})
+  const displayMode = ref<'point' | 'typeset'>('point')
+  const edits = ref<Record<number, Record<string, TypesettingEdit>>>({})
   const active = ref<TranslationActivation | null>(null)
   const busy = ref(false), phase = ref(''), error = ref(''), notice = ref('')
   const busyPage = ref<number | null>(null)
   const currentPage = computed(() => Math.max(0, Math.floor(position.value) - 1))
-  const config = computed<TranslationConfig>(() => ({ provider: settings.provider, ocrEndpoint: settings.ocrEndpoint, endpoint: settings.endpoint, model: settings.model, apiKey: settings.apiKey, jsonMode: settings.jsonMode, secretId: settings.secretId, region: settings.region, email: settings.email, sourceLanguage: sourceLanguage.value, targetLanguage: targetLanguage.value, readingDirection: direction() }))
-  const layer = computed<TranslationLayerState>(() => ({ enabled: enabled.value, selecting: selecting.value, pages: Object.fromEntries(Object.entries(records.value).map(([key, record]) => [key, record.blocks])), activeId: active.value ? `${active.value.pageIndex}:${active.value.block.id}` : null }))
+  const config = computed<TranslationConfig>(() => ({ provider: settings.provider, ocrEndpoint: settings.ocrEndpoint, ocrDetector: settings.ocrDetector, ocrInpainter: settings.ocrInpainter, endpoint: settings.provider === 'indextranslate' ? settings.indexEndpoint : settings.endpoint, model: settings.provider === 'indextranslate' ? settings.indexModel : settings.model, apiKey: settings.provider === 'indextranslate' ? settings.indexApiKey : settings.apiKey, jsonMode: settings.jsonMode, secretId: settings.secretId, region: settings.region, email: settings.email, sourceLanguage: sourceLanguage.value, targetLanguage: targetLanguage.value, readingDirection: direction() }))
+  const layer = computed<TranslationLayerState>(() => ({ enabled: enabled.value, selecting: selecting.value, displayMode: displayMode.value, edits: edits.value, targetLanguage: targetLanguage.value, pages: Object.fromEntries(Object.entries(records.value).map(([key, record]) => [key, record.blocks])), activeId: active.value ? `${active.value.pageIndex}:${active.value.block.id}` : null }))
   const currentRecord = computed(() => records.value[currentPage.value])
   const visibleRecords = computed(() => (reader.value?.visiblePages() || [currentPage.value]).map((index) => records.value[index]).filter((record): record is TranslationRecord => !!record))
   let request: AbortController | null = null
@@ -81,9 +85,15 @@ export function useTranslation(comic: () => Comic, reader: Ref<ReaderController 
     try {
       for (const page of reader.value?.visiblePages() || [currentPage.value]) {
         const { cached } = await cacheFor(page, control.signal, snapshot)
-        if (cached) records.value = { ...records.value, [page]: cached }
+        if (cached) {
+          records.value = { ...records.value, [page]: cached }
+          const saved = await getTypesettingEdits(cached.key)
+          throwIfAborted(control.signal)
+          edits.value = { ...edits.value, [page]: Object.fromEntries(saved.filter(edit => cached.blocks.some(block => block.id === edit.blockId && block.source === edit.source)).map(edit => [edit.blockId, edit])) }
+        }
         else { const next = { ...records.value }; delete next[page]; records.value = next }
       }
+      if (displayMode.value === 'typeset' && Object.values(records.value).some(record => record.blocks.some(block => !block.typesetting))) void prepareTypesetting()
     } catch (cause) {
       if (!control.signal.aborted) notice.value = '此页缓存尚未就绪，可点击“翻译当前页”重新读取。'
     }
@@ -145,9 +155,45 @@ export function useTranslation(comic: () => Comic, reader: Ref<ReaderController 
     finally { if (request === control) { request = null; busy.value = false; busyPage.value = null; phase.value = '' } }
   }
   async function retry() { await pendingRetry?.() }
+  async function prepareTypesetting(force = false) {
+    if (busy.value || !reader.value) return
+    cancel(); cacheRead?.abort()
+    const control = new AbortController(); request = control
+    busy.value = true; phase.value = '补充气泡边界（仅本地识别）…'; error.value = ''
+    try {
+      for (const page of reader.value.visiblePages()) {
+        const record = records.value[page]
+        if (!record || !force && record.blocks.every(block => block.typesetting)) continue
+        busyPage.value = page
+        const fresh = await recognizeTranslation(await reader.value.capturePage(page, control.signal), { ...config.value }, control.signal)
+        const blocks = mergeTypesettingGeometry(force ? record.blocks.map(block => ({ ...block, typesetting: undefined })) : record.blocks, fresh)
+        await persist({ ...record, blocks, updatedAt: Date.now() }, control.signal)
+      }
+      notice.value = '气泡边界已准备；不适合自动嵌字的区域会保留原文。未调用文字翻译服务。'
+    } catch (cause) { if (!control.signal.aborted) error.value = cause instanceof Error ? cause.message : '边界准备失败，请重试或手动调整。' }
+    finally { if (request === control) { request = null; busy.value = false; busyPage.value = null; phase.value = '' } }
+  }
+  async function setDisplayMode(mode: 'point' | 'typeset') {
+    displayMode.value = mode
+    if (mode === 'typeset') await prepareTypesetting()
+  }
+  async function updateTypesetting(page: number, blockId: string, value: Partial<TypesettingEdit> | null) {
+    const record = records.value[page], block = record?.blocks.find(item => item.id === blockId)
+    if (!record || !block) return
+    const key = JSON.stringify([record.key, blockId])
+    try {
+      const next = { ...edits.value[page] }
+      if (value === null) { await resetTypesettingEdit(key); delete next[blockId] }
+      else {
+        const edit: TypesettingEdit = { ...next[blockId], ...value, key, comicId: comic().id, recordKey: record.key, pageIndex: page, blockId, source: block.source }
+        await saveTypesettingEdit(edit); next[blockId] = edit
+      }
+      edits.value = { ...edits.value, [page]: next }; notice.value = '嵌字调整已保存。'; error.value = ''
+    } catch { error.value = '嵌字调整未能保存，请检查本地存储空间后重试。' }
+  }
   async function clearCache() {
     cancel(); cacheRead?.abort(); active.value = null
-    try { await clearBookTranslations(comic().id); records.value = {}; notice.value = '已清除此书的翻译缓存。'; error.value = '' }
+    try { await clearBookTranslations(comic().id); records.value = {}; edits.value = {}; notice.value = '已清除此书的翻译缓存。'; error.value = '' }
     catch { error.value = '缓存清理失败，请重试。' }
   }
   function escape() {
@@ -157,14 +203,15 @@ export function useTranslation(comic: () => Comic, reader: Ref<ReaderController 
     if (enabled.value) { toggle(); return true }
     return false
   }
-  watch([currentPage, () => JSON.stringify([settings.provider, settings.ocrEndpoint, settings.endpoint, settings.model, settings.region, sourceLanguage.value, targetLanguage.value, direction(), comic().autoCrop])], (now, old) => {
+  watch([currentPage, () => JSON.stringify([settings.provider, settings.ocrEndpoint, settings.ocrDetector, settings.ocrInpainter, settings.endpoint, settings.model, settings.region, sourceLanguage.value, targetLanguage.value, direction(), comic().autoCrop])], (now, old) => {
     cancel(); cacheRead?.abort(); active.value = null; selecting.value = false; error.value = ''; notice.value = ''; pendingRetry = null
-    if (old && now[1] !== old[1]) records.value = {}
+    if (old && now[1] !== old[1]) { records.value = {}; edits.value = {} }
     else records.value = Object.fromEntries(Object.entries(records.value).filter(([index]) => Math.abs(Number(index) - currentPage.value) <= 3))
+    edits.value = Object.fromEntries(Object.entries(edits.value).filter(([index]) => Math.abs(Number(index) - currentPage.value) <= 3))
     void readVisibleCache()
   })
   watch([enabled, ready, reader, () => JSON.stringify(reader.value?.visiblePages() || [])], () => { void readVisibleCache() }, { flush: 'post' })
   watch(() => jobs.revision, () => { void readVisibleCache() })
   onBeforeUnmount(() => { disposed = true; cancel(); cacheRead?.abort() })
-  return { settings, enabled, sidebarOpen, selecting, configOpen, sourceLanguage, targetLanguage, records, layer, active, busy, phase, error, notice, busyPage, currentPage, currentRecord, visibleRecords, toggle, select, closeCard, startSelection, translatePage, translateRegion, correctSource, cancel, retry, clearCache, escape }
+  return { settings, enabled, sidebarOpen, selecting, configOpen, sourceLanguage, targetLanguage, records, layer, active, busy, phase, error, notice, busyPage, currentPage, currentRecord, visibleRecords, toggle, select, closeCard, startSelection, translatePage, translateRegion, correctSource, cancel, retry, clearCache, escape, config, displayMode, edits, setDisplayMode, prepareTypesetting, updateTypesetting }
 }

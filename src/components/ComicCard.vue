@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Comic } from '../types'
-import { tagLabel, useLibrary } from '../stores/library'
+import { useLibrary } from '../stores/library'
 import Icon from './Icon.vue'
+import { focusFirst, navigateMenu } from '../utils/focus'
 import { sourceIssueLabel } from '../utils/library'
 
 const props = defineProps<{ comic: Comic; compact?: boolean; selectable?: boolean; selected?: boolean; index?: number }>()
@@ -28,6 +29,11 @@ const menuStyle = ref<Record<string, string>>({})
 const badge = computed(() => (props.comic.format === 'pdf' ? 'PDF' : '图片'))
 const progress = computed(() =>
   props.comic.totalPages ? Math.min(100, Math.round((props.comic.lastPosition / props.comic.totalPages) * 100)) : 0
+)
+const readingProgress = computed(() =>
+  props.comic.lastReadAt > 0 && !!props.comic.totalPages
+    ? `，已读 ${props.comic.lastPosition} / ${props.comic.totalPages} 页，${progress.value}%`
+    : ''
 )
 
 function activate() {
@@ -56,21 +62,22 @@ async function toggleMenu() {
     positionMenu()
     await nextTick()
     positionMenu()
+    focusFirst(menuEl.value)
   }
 }
 
-function closeMenu(restoreFocus = false) {
+function closeMenu(restoreFocus = true) {
   menuOpen.value = false
   if (restoreFocus) nextTick(() => menuTrigger.value?.focus())
 }
 
 function onOutsidePointer(event: PointerEvent) {
   const target = event.target as Node
-  if (!menuEl.value?.contains(target) && !menuTrigger.value?.contains(target)) closeMenu()
+  if (!menuEl.value?.contains(target) && !menuTrigger.value?.contains(target)) closeMenu(false)
 }
 
 function onViewportChange() {
-  if (menuOpen.value) closeMenu()
+  if (menuOpen.value) closeMenu(false)
 }
 
 watch(menuOpen, (open) => {
@@ -103,77 +110,35 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <article class="comic-card card card--lift group relative overflow-hidden" :class="compact ? 'comic-card--compact shrink-0' : 'w-full'">
-    <button
-      type="button"
-      class="comic-card__body block w-full cursor-pointer text-left"
-      :aria-label="selectable ? `${selected ? '取消选择' : '选择'} ${comic.title}` : `打开 ${comic.title}`"
-      @click="activate"
-    >
-      <div class="comic-card__cover relative m-2 mb-0 aspect-[3/4] w-[calc(100%-1rem)] overflow-hidden border border-[color:var(--line)] bg-[color:var(--surface-2)]">
-        <span class="comic-card__issue">NO.{{ String(index || 1).padStart(2, '0') }}</span>
-        <img
-          v-if="coverUrl"
-          :src="coverUrl"
-          class="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.025]"
-          :alt="`${comic.title} 封面`"
-        />
-        <div v-else class="grid h-full w-full place-items-center bg-[color:var(--surface-3)] text-[color:var(--text-dim)]">
-          <Icon name="book-open" :size="40" />
-        </div>
-
-        <div
-          v-if="selectable"
-          class="absolute left-2 top-2 z-10 grid h-7 w-7 place-items-center rounded-full border-2 border-white text-xs font-bold text-transparent shadow-sm transition"
-          :class="selected ? 'bg-[color:var(--accent)] text-white' : 'bg-black/45'"
-          aria-hidden="true"
-        >
-          <Icon name="check" :size="14" />
-        </div>
-
-        <span class="comic-card__format absolute bottom-3 left-3 px-2 py-1 text-xs font-semibold text-white">
-          {{ badge }}
-        </span>
-        <span v-if="sourceIssueLabel(comic.source)" class="absolute right-2 top-2 rounded-md bg-[color:var(--danger)] px-2 py-1 text-[11px] font-semibold text-white">{{ sourceIssueLabel(comic.source) }}</span>
-        <div class="absolute inset-x-0 bottom-0 h-1 bg-black/30" aria-hidden="true">
-          <div class="h-full bg-[color:var(--accent)] transition-all duration-200" :style="{ width: progress + '%' }" />
-        </div>
+  <article class="comic-card group relative" :class="{ 'comic-card--compact': compact, 'is-selected': selected, 'has-progress': comic.lastReadAt > 0 && !!comic.totalPages }">
+    <button type="button" class="comic-card__body" :aria-label="selectable ? `${selected ? '取消选择' : '选择'} ${comic.title}` : `打开 ${comic.title}${readingProgress}`" :aria-pressed="selectable ? !!selected : undefined" @click="activate">
+      <div class="comic-card__cover">
+        <img v-if="coverUrl" :src="coverUrl" :alt="`${comic.title} 封面`" loading="lazy" />
+        <div v-else class="comic-card__placeholder"><Icon name="book-open" :size="compact ? 24 : 36" :stroke-width="1.4" /></div>
+        <span v-if="selectable" class="comic-card__selection" :class="{ 'is-selected': selected }" aria-hidden="true"><Icon v-if="selected" name="check" :size="15" /></span>
+        <span v-if="sourceIssueLabel(comic.source)" class="comic-card__source-issue"><Icon name="alert-triangle" :size="13" />{{ sourceIssueLabel(comic.source) }}</span>
       </div>
-
-      <div class="comic-card__info px-3 pb-3 pt-2.5">
-        <h3 class="truncate text-sm font-semibold text-[color:var(--text)]" :title="comic.title">{{ comic.title }}</h3>
-        <p v-if="!compact" class="mt-0.5 truncate text-xs text-[color:var(--text-dim)]">
-          {{ comic.totalPages ? `${comic.totalPages} 页` : '页数未知' }}<span v-if="comic.tags.length"> · {{ tagLabel(comic.tags[0]) }}</span>
-        </p>
-        <template v-else>
-          <p class="mt-2 text-xs tabular-nums text-[color:var(--text-dim)]">{{ comic.lastPosition }} / {{ comic.totalPages }} · {{ progress }}%</p>
-          <span class="comic-card__continue">继续阅读 →</span>
-        </template>
+      <div class="comic-card__info">
+        <h3 :title="comic.title">{{ comic.title }}</h3>
+        <p v-if="!compact">{{ badge }} · {{ comic.totalPages ? `${comic.totalPages} 页` : '页数未知' }}</p>
+        <p v-else class="tabular-nums">{{ comic.lastPosition }} / {{ comic.totalPages || '—' }} 页 · {{ progress }}%</p>
+        <div v-if="!compact && comic.lastReadAt > 0 && comic.totalPages" class="comic-card__reading tabular-nums"><span>已读 {{ comic.lastPosition }} / {{ comic.totalPages }}</span><strong>{{ progress }}%</strong></div>
+        <div v-if="comic.totalPages && (compact || comic.lastReadAt > 0)" class="comic-card__progress" aria-hidden="true"><span :style="{ width: progress + '%' }" /></div>
+        <span v-if="compact" class="comic-card__continue">继续阅读<Icon name="arrow-right" :size="13" /></span>
       </div>
     </button>
-
-    <button
-      v-if="!selectable"
-      ref="menuTrigger"
-      type="button"
-      class="comic-card__menu absolute right-3 top-3 grid h-11 w-11 place-items-center border border-white/35 bg-black/65 text-white shadow-sm transition hover:bg-black/85"
-      :aria-label="`${comic.title} 的管理菜单`"
-      title="管理漫画"
-      aria-haspopup="menu"
-      :aria-expanded="menuOpen"
-      @click.stop="toggleMenu"
-    >
-      <Icon name="more-horizontal" :size="18" />
-    </button>
+    <button v-if="!selectable" ref="menuTrigger" type="button" class="comic-card__menu" :aria-label="`${comic.title} 的管理菜单`" title="管理漫画" aria-haspopup="menu" :aria-expanded="menuOpen" @click.stop="toggleMenu"><Icon name="more-horizontal" :size="17" /></button>
   </article>
 
   <Teleport to="body">
+    <Transition name="library-menu">
     <div
       v-if="menuOpen && !selectable"
       ref="menuEl"
       class="import-menu fixed z-[100] w-44"
       :style="menuStyle"
       role="menu"
+      @keydown="navigateMenu($event, menuEl)"
       @keydown.esc.stop.prevent="closeMenu(true)"
     >
       <button class="import-menu__item" role="menuitem" @click="closeMenu(); emit('edit', comic)"><Icon name="edit" :size="16" /> 编辑书目</button>
@@ -185,5 +150,6 @@ onBeforeUnmount(() => {
       <button v-if="comic.source.type === 'native-dir' || comic.source.type === 'native-file'" class="import-menu__item text-[color:var(--danger)]" role="menuitem" @click="closeMenu(); emit('delete-source', comic)"><Icon name="trash-2" :size="16" /> 删除源文件</button>
       <button class="import-menu__item text-[color:var(--danger)]" role="menuitem" @click="closeMenu(); emit('remove', comic.id)"><Icon name="trash-2" :size="16" /> 移出书架</button>
     </div>
+    </Transition>
   </Teleport>
 </template>

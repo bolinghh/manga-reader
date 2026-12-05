@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { readBrowserPage } from '../../services/browserPageCache'
+import { readerFileBlob } from '../../services/readerFiles'
+import { renderPdfBitmap } from '../../services/pdfBitmapRenderer'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import * as pdfjsLib from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { Comic, ReaderFile, ReaderUiState } from '../../types'
-import { readFile } from '@tauri-apps/plugin-fs'
 import { useLibrary } from '../../stores/library'
 import { useReadingSettings } from '../../stores/settings'
 import { sharpenImageData } from '../../utils/sharpen'
@@ -233,11 +233,7 @@ async function loadPdf() {
     const source = props.files[0]
     const sourceInput = source.kind === 'native-resource'
       ? { url: source.documentUrl || source.url }
-      : source.kind === 'file'
-        ? { data: await source.file.arrayBuffer() }
-        : source.kind === 'native-path'
-          ? { data: (await readFile(source.path)).buffer }
-          : { data: await (source.kind === 'cached-page' ? await readBrowserPage(source.comicId, source.pageIndex) : await source.handle.getFile()).arrayBuffer() }
+      : { data: await (await readerFileBlob(source)).arrayBuffer() }
     // wasmUrl / cMapUrl 指向随构建发布的 pdfjs 解码资源(public_root/pdfjs/)。
     // 关键: 漫画 PDF 常用 JBIG2 压缩, pdfjs 默认不带解码器, 不提供 wasmUrl 会
     // "JBig2 failed to initialize" 并静默丢弃图像 XObject -> 页面空白(渲染异常)。
@@ -299,34 +295,12 @@ async function renderSpreadFade() {
 // 性能关键: USM 锐化只在 base 分辨率运行(像素数约为 dpr 缩放版的 1/dpr², 2x 屏省 ~75% 算力),
 // 可见 canvas 再用 drawImage 一次性放大到 dpr 尺寸(浏览器硬件平滑, 几乎零成本)。
 // 注意: b 为复用离屏 canvas(bufL/bufR), 调用方须顺序 await, 不可并发渲染到同一 b。
-async function renderPageBitmap(page: any, b: HTMLCanvasElement, signal: AbortSignal): Promise<{ canvas: HTMLCanvasElement; dprVp: any; dpr: number }> {
-  throwIfAborted(signal)
-  const base = page.getViewport({ scale: 1 })
-  let fitScale: number
-  if (fit.value === 'height') {
-    const availH = (wrap.value?.clientHeight || 800) - 32
-    fitScale = Math.max(0.1, availH / base.height)
-  } else if (fit.value === 'actual') {
-    fitScale = 1
-  } else {
-    const avail = (wrap.value?.clientWidth || 800) - 32
-    const perPage = mode.value === 'double' ? (avail - 4) / 2 : avail
-    fitScale = Math.max(0.1, perPage / base.width)
-  }
-  const baseVp = page.getViewport({ scale: Math.min(fitScale, Math.sqrt(12_000_000 / (base.width * base.height))) })
-  const pixelCapDpr = Math.sqrt(12_000_000 / Math.max(1, base.width * base.height * fitScale * fitScale))
-  const dpr = Math.min(window.devicePixelRatio || 1, pixelCapDpr)
-  const dprVp = page.getViewport({ scale: fitScale * dpr })
-  b.width = baseVp.width
-  b.height = baseVp.height
-  const task = page.render({ canvasContext: b.getContext('2d')!, viewport: baseVp })
-  const abort = () => task.cancel()
-  signal.addEventListener('abort', abort, { once: true })
-  try { await task.promise; throwIfAborted(signal) }
-  finally { signal.removeEventListener('abort', abort) }
-  await applySharpenIfNeeded(b)
-  throwIfAborted(signal)
-  return { canvas: b, dprVp, dpr }
+async function renderPageBitmap(page: any, canvas: HTMLCanvasElement, signal: AbortSignal) {
+  return renderPdfBitmap(page, canvas, signal, {
+    fit: fit.value, mode: mode.value,
+    width: wrap.value?.clientWidth || 800, height: wrap.value?.clientHeight || 800,
+    dpr: window.devicePixelRatio || 1, sharpen: applySharpenIfNeeded,
+  })
 }
 async function renderPageTo(cv: HTMLCanvasElement, pageNum: number, token: number, signal: AbortSignal) {
   if (!doc) return
