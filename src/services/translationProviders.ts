@@ -5,9 +5,9 @@ export type ServiceKind = 'ocr' | 'ocr-model' | 'mymemory' | 'tencent' | 'deepl'
 export type ServiceRequest = (kind: ServiceKind, endpoint: string, body: Record<string, unknown>, config: TranslationConfig, signal: AbortSignal, extra?: Record<string, string>) => Promise<unknown>
 const encoder = new TextEncoder()
 const loopback = ['localhost', '127.0.0.1', '[::1]']
-function serviceURL(value: string) {
+export function serviceURL(value: string, invalidMsg = '请填写有效的服务地址。') {
   let url: URL
-  try { url = new URL(value.trim()) } catch { throw new Error('请填写有效的服务地址。') }
+  try { url = new URL(value.trim()) } catch { throw new Error(invalidMsg) }
   if (url.username || url.password || url.search || url.hash) throw new Error('服务地址不能包含用户名、密码、查询参数或片段。')
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback.includes(url.hostname))) throw new Error('云端服务请使用 HTTPS；本机服务可以使用 HTTP。')
   return url

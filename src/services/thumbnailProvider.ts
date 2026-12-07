@@ -70,20 +70,12 @@ export function createThumbnailProvider(comic: Comic, files: ReaderFile[]): Thum
     if (pdfDocument) return pdfDocument
     if (pdfPromise) return pdfPromise
     pdfPromise = (async () => {
-    const pdfjs = await import('pdfjs-dist')
-    const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
-    pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+    const { openPdfLoadingTask } = await import('./pdfDocument')
     const source = files[0]
     if (!source) throw new Error('PDF 来源不存在')
     const input = source.kind === 'native-resource' ? { url: source.documentUrl || source.url } : { data: await (await readerFileBlob(source)).arrayBuffer() }
     if (closed) throw abortError()
-    const base = import.meta.env.BASE_URL
-    pdfTask = pdfjs.getDocument({
-      ...input,
-      wasmUrl: base + 'pdfjs/wasm/',
-      cMapUrl: base + 'pdfjs/cmaps/',
-      cMapPacked: true,
-    })
+    pdfTask = await openPdfLoadingTask(input)
     pdfDocument = await pdfTask.promise
     if (closed) { await pdfDocument.destroy(); pdfDocument = null; throw abortError() }
     return pdfDocument

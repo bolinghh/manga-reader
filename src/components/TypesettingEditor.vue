@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import type { TranslationBlock, TranslationRect, TypesettingEdit } from '../types/translation'
 import { TYPESETTING_FONTS } from '../services/typesettingRenderer'
+import { normalizeRect } from '../utils/translationImage'
 
 const props = defineProps<{ block: TranslationBlock; edit?: TypesettingEdit; busy: boolean }>()
 const emit = defineEmits<{ (e: 'save', value: Partial<TypesettingEdit> | null): void }>()
@@ -32,7 +33,7 @@ watch(() => [props.block, props.edit], () => {
 
 function save() {
   error.value = ''
-  const rect = (value: TranslationRect) => ({ x: value.x / 100, y: value.y / 100, width: value.width / 100, height: value.height / 100 })
+  const rect = (value: TranslationRect) => normalizeRect({ x: value.x / 100, y: value.y / 100, width: value.width / 100, height: value.height / 100 })
   const valid = (value: TranslationRect) => Object.values(value).every(Number.isFinite) && value.x >= 0 && value.y >= 0 && value.width > 0 && value.height > 0 && value.x + value.width <= 100.01 && value.y + value.height <= 100.01
   if (!valid(layout.value) || (manual.value && !valid(erase.value))) { error.value = '区域需位于页面内，宽度和高度必须大于零。'; return }
   if (!autoSize.value && (!Number.isFinite(size.value) || size.value < 8 || size.value > 80)) { error.value = '字号需在 8–80 之间。'; return }

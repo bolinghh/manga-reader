@@ -1,8 +1,6 @@
 import Dexie from 'dexie'
 import type { Bookmark, Comic, ComicSource, ReadingSession } from '../types'
-import { makeSourceId, makeSourceKey, IMAGE_RE } from '../utils/library'
-import { saveBrowserPages, deleteBrowserPages } from './browserPageCache'
-const isImage = (name: string) => IMAGE_RE.test(name)
+import { makeSourceId, makeSourceKey, isImage } from '../utils/library'
 
 // 持久化 input 类型导入的「原始文件字节」。浏览器无法持久化 File/Blob 对象
 // (本环境开启 COOP/COEP 后尤甚, 直接 put 会抛 DataCloneError), 但 ArrayBuffer
@@ -158,27 +156,49 @@ export function toPersistable(c: Comic): Comic {
   }
 }
 
-// 极端兜底: 连 source.files 都不可克隆时, 只存类型, 完全不落盘访问数据。
+// 极端兜底: 保留可序列化的路径与状态, 只剥离不可克隆句柄/File。
 // 这一步保证无论什么运行环境, 元数据一定写得进 IndexedDB, 不会再抛 DataCloneError。
 function metaOnly(c: Comic): Comic {
-  return { ...c, source: { type: c.source.type } }
+  const s = c.source
+  return {
+    ...toPersistable(c),
+    cover: undefined,
+    source: {
+      type: s.type,
+      rootPath: s.rootPath,
+      path: s.path,
+      pagePaths: s.pagePaths ? [...s.pagePaths] : undefined,
+      dirPath: s.dirPath,
+      filePaths: s.filePaths ? [...s.filePaths] : undefined,
+      signature: s.signature,
+      status: s.status,
+    },
+  }
 }
 
 export async function safePut(comic: Comic): Promise<boolean> {
   const persisted = toPersistable(comic)
-  if (comic.cover?.startsWith('data:')) {
-    try {
-      await db.covers.put({ comicId: comic.id, blob: dataUrlToBlob(comic.cover), updatedAt: Date.now() })
-      persisted.cover = undefined
-    } catch (coverError) {
-      console.warn('[library] 封面拆分保存失败，暂时保留旧字段:', coverError)
-    }
-  }
+  const coverUrl = comic.cover?.startsWith('data:') ? comic.cover : null
   try {
+    if (coverUrl) {
+      try {
+        const blob = dataUrlToBlob(coverUrl)
+        persisted.cover = undefined
+        await db.transaction('rw', db.covers, db.comics, async () => {
+          await db.covers.put({ comicId: comic.id, blob, updatedAt: Date.now() })
+          await db.comics.put(persisted)
+        })
+        comic.cover = undefined
+        return true
+      } catch (coverError) {
+        console.warn('[library] 封面拆分保存失败，暂时保留旧字段:', coverError)
+        persisted.cover = comic.cover
+      }
+    }
     await db.comics.put(persisted)
     return true
   } catch (e: any) {
-    // 退化: 只存类型, 完全不落盘访问数据; 仍失败则仅内存保留, 绝不抛未捕获异常
+    // 退化: 剥离不可克隆对象但保留路径定位信息; 仍失败则仅内存保留, 绝不抛未捕获异常
     try {
       await db.comics.put(metaOnly(comic))
       return true
@@ -225,4 +245,79 @@ export async function persistArchive(id: string, file: File): Promise<boolean> {
     console.warn('[library] 压缩包字节持久化失败(刷新后该漫画需重新导入):', e)
     return false
   }
+}
+
+interface CachedPage { comicId: string; index: number; name: string; type: string; data: ArrayBuffer }
+const pageCacheDb = new Dexie('lumina-pages')
+pageCacheDb.version(1).stores({ pages: '[comicId+index], comicId' })
+const cachedPages = pageCacheDb.table<CachedPage, [string, number]>('pages')
+
+export async function saveBrowserPages(comicId: string, files: File[]): Promise<void> {
+  await deleteBrowserPages(comicId)
+  try {
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index]
+      await cachedPages.put({ comicId, index, name: file.name, type: file.type, data: await file.arrayBuffer() })
+    }
+  } catch (error) {
+    await deleteBrowserPages(comicId).catch(() => undefined)
+    throw error
+  }
+}
+
+export async function readBrowserPage(comicId: string, index: number): Promise<File> {
+  const page = await cachedPages.get([comicId, index])
+  if (!page) throw new Error('此页的浏览器缓存已失效，请重新导入原漫画。')
+  return new File([page.data], page.name, { type: page.type })
+}
+
+export async function deleteBrowserPages(comicId: string): Promise<void> {
+  await cachedPages.where('comicId').equals(comicId).delete()
+}
+
+export async function clearBrowserPages(): Promise<void> {
+  await cachedPages.clear()
+}
+
+const SESSION_MAX = 8
+const MEMORY_BYTES = 192 * 1024 * 1024
+const sizeOfFiles = (files: File[]) => files.reduce((size, file) => size + file.size, 0)
+let totalSessionBytes = 0
+export const session = new Map<string, File[]>()
+export const restorableIds = new Set<string>()
+
+export function sessionGet(id: string): File[] | undefined {
+  const value = session.get(id)
+  if (value === undefined) return undefined
+  session.delete(id)
+  session.set(id, value)
+  return value
+}
+export function sessionSet(id: string, files: File[]) {
+  const prev = session.get(id)
+  if (prev) {
+    totalSessionBytes = Math.max(0, totalSessionBytes - sizeOfFiles(prev))
+    session.delete(id)
+  }
+  session.set(id, files)
+  totalSessionBytes += sizeOfFiles(files)
+  if (session.size <= SESSION_MAX && totalSessionBytes <= MEMORY_BYTES) return
+  for (const [key, entry] of [...session.entries()]) {
+    if (session.size <= SESSION_MAX && totalSessionBytes <= MEMORY_BYTES) break
+    if (restorableIds.has(key)) {
+      session.delete(key)
+      totalSessionBytes = Math.max(0, totalSessionBytes - sizeOfFiles(entry))
+    }
+  }
+}
+export function sessionDelete(id: string) {
+  const prev = session.get(id)
+  if (prev) {
+    totalSessionBytes = Math.max(0, totalSessionBytes - sizeOfFiles(prev))
+    session.delete(id)
+  }
+}
+export function sessionClear() {
+  session.clear()
+  totalSessionBytes = 0
 }

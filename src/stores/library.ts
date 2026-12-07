@@ -1,20 +1,15 @@
 import { ref, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 import type { Bookmark, Comic, ComicFormat, ComicSource, ImportResult, ReadingSession } from '../types'
-import { makeContentSignature, makeSourceId, makeSourceKey, naturalCompare } from '../utils/library'
+import { byName, classify, emptyResult, isImage, makeContentSignature, makeSourceId, makeSourceKey, mimeForImage, naturalCompare, SINGLE_RE, sourceWasChanged } from '../utils/library'
 import { isNativeDirectory, nativeAvailable, nativeFileInfo, pickNativeDirectory, pickNativeFiles, readNativeAsFile, scanNativeDirectory, type NativeBookCandidate } from '../services/nativeFiles'
 import { remove as removeNativeFile } from '@tauri-apps/plugin-fs'
 import { clearNativeReaderCache, closeNativeReaderFiles, openNativeReaderSource, readNativeComicInfo } from '../services/nativeReader'
 import { clearAllTranslations, clearBookTranslations } from '../services/translationCache'
-import { clearBrowserPages, deleteBrowserPages } from '../services/browserPageCache'
-import { sourceWasChanged } from '../utils/sourceChanges'
-import { db, safePut, toPersistable } from '../services/libraryPersistence'
+import { clearBrowserPages, db, deleteBrowserPages, restorableIds, safePut, sessionClear, sessionDelete, sessionGet, toPersistable } from '../services/libraryPersistence'
 import { makeCover } from '../services/libraryCovers'
-import { session, sessionGet, restorableIds } from '../services/librarySessionCache'
-import { classify, isImage, byName, mimeForImage, SINGLE_RE } from '../utils/libraryFormats'
 import { createBrowserLibraryImports } from '../services/browserLibraryImports'
 import { resolveFiles } from '../services/readerSources'
-import { emptyResult } from '../utils/library'
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 // Human label for tag chips (the DB stores the raw format key e.g. "images").
@@ -120,17 +115,22 @@ export const useLibrary = defineStore('library', () => {
       .filter((c) => (needle ? c.title.toLowerCase().includes(needle) || (c.series || '').toLowerCase().includes(needle) || (c.author || '').toLowerCase().includes(needle) || c.tags.some(t => t.toLowerCase().includes(needle)) : true))
       .filter((c) => (activeTag.value ? c.tags.includes(activeTag.value) : true))
       .filter((c) => {
-        if (shelfFilter.value === 'unread') return c.lastReadAt <= 0
-        if (shelfFilter.value === 'reading') return c.lastReadAt > 0 && (!c.totalPages || c.lastPosition < c.totalPages)
-        if (shelfFilter.value === 'completed') return !!c.totalPages && c.lastPosition >= c.totalPages
+        const isCompleted = !!c.totalPages && c.totalPages > 0 && c.lastPosition >= c.totalPages
+        if (shelfFilter.value === 'completed') return isCompleted
+        if (shelfFilter.value === 'unread') return !isCompleted && c.lastReadAt <= 0
+        if (shelfFilter.value === 'reading') return !isCompleted && c.lastReadAt > 0
         if (shelfFilter.value === 'favorite') return !!c.favorite
         if (shelfFilter.value === 'source-issues') return !!c.source.status && c.source.status !== 'available'
         return true
       })
+    const progressOf = (c: Comic) => {
+      if (!c.totalPages || c.totalPages <= 0 || !Number.isFinite(c.lastPosition)) return 0
+      return Math.max(0, Math.min(1, c.lastPosition / c.totalPages))
+    }
     return result.sort((a, b) => {
       if (sortMode.value === 'imported') return b.addedAt - a.addedAt
       if (sortMode.value === 'title') return a.title.localeCompare(b.title, undefined, { numeric: true })
-      if (sortMode.value === 'progress') return (b.totalPages ? b.lastPosition / b.totalPages : 0) - (a.totalPages ? a.lastPosition / a.totalPages : 0)
+      if (sortMode.value === 'progress') return progressOf(b) - progressOf(a) || b.lastReadAt - a.lastReadAt
       if (sortMode.value === 'series') return (a.series || seriesOf(a.title)).localeCompare(b.series || seriesOf(b.title), undefined, { numeric: true }) || chapterNum(a.title) - chapterNum(b.title)
       return b.lastReadAt - a.lastReadAt || b.addedAt - a.addedAt
     })
@@ -211,7 +211,7 @@ export const useLibrary = defineStore('library', () => {
     const cover = coverUrls.get(id)
     if (cover) URL.revokeObjectURL(cover.url)
     coverUrls.delete(id)
-    session.delete(id)
+    sessionDelete(id)
     restorableIds.delete(id)
     // 就地过滤而非从 db 重载: 保留"仅存在于内存、尚未成功落盘"的条目(如导入时 IndexedDB 写失败),
     // 否则这些条目会从书架上凭空消失。书签同理。
@@ -219,20 +219,22 @@ export const useLibrary = defineStore('library', () => {
     bookmarks.value = bookmarks.value.filter((bookmark) => bookmark.comicId !== id)
   }
 
+  async function patchComic(id: string, mutate: (comic: Comic) => boolean | void) {
+    const comic = comics.value.find((x) => x.id === id)
+    if (!comic || mutate(comic) === false) return
+    await safePut(comic)
+  }
+
   async function touch(id: string, position?: number, totalPages?: number) {
-    const c = comics.value.find((x) => x.id === id)
-    if (!c) return
-    c.lastReadAt = Date.now()
-    if (position !== undefined) c.lastPosition = position
-    if (totalPages !== undefined) c.totalPages = totalPages
-    await safePut(c)
+    await patchComic(id, (c) => {
+      c.lastReadAt = Date.now()
+      if (position !== undefined) c.lastPosition = position
+      if (totalPages !== undefined) c.totalPages = totalPages
+    })
   }
 
   async function addTag(id: string, tag: string) {
-    const c = comics.value.find((x) => x.id === id)
-    if (!c || !tag || c.tags.includes(tag)) return
-    c.tags.push(tag)
-    await safePut(c)
+    await patchComic(id, (c) => { if (!tag || c.tags.includes(tag)) return false; c.tags.push(tag) })
   }
 
   async function updateComic(id: string, patch: Pick<Comic, 'title' | 'tags'> & { series?: string; author?: string; summary?: string; cover?: string }) {
@@ -266,18 +268,11 @@ export const useLibrary = defineStore('library', () => {
   }
 
   async function resetProgress(id: string) {
-    const comic = comics.value.find((item) => item.id === id)
-    if (!comic) return
-    comic.lastPosition = 0
-    comic.lastReadAt = 0
-    await safePut(comic)
+    await patchComic(id, (c) => { c.lastPosition = 0; c.lastReadAt = 0 })
   }
 
   async function toggleFavorite(id: string) {
-    const comic = comics.value.find((item) => item.id === id)
-    if (!comic) return
-    comic.favorite = !comic.favorite
-    await safePut(comic)
+    await patchComic(id, (c) => { c.favorite = !c.favorite })
   }
 
   async function markSourcesChanged(root: string, paths: string[]) {
@@ -425,65 +420,14 @@ export const useLibrary = defineStore('library', () => {
     }
   }
 
-  // 记住每本漫画的单页/双页模式 (纯字符串, 可结构化克隆, 不会触发 DataCloneError)
-  async function setPageMode(id: string, mode: 'single' | 'double') {
-    const c = comics.value.find((x) => x.id === id)
-    if (!c || c.pageMode === mode) return
-    c.pageMode = mode
-    await safePut(c)
-  }
-
-  // 记住每本漫画双页铺开方向 (ltr 从左往右 / rtl 从右往左)
-  async function setPageDir(id: string, dir: 'ltr' | 'rtl') {
-    const c = comics.value.find((x) => x.id === id)
-    if (!c || c.pageDir === dir) return
-    c.pageDir = dir
-    await safePut(c)
-  }
-
-  // 记住每本漫画的翻页适应模式 (width 适应宽 / height 适应高 / actual 原大)
-  async function setFitMode(id: string, fit: 'width' | 'height' | 'actual') {
-    const c = comics.value.find((x) => x.id === id)
-    if (!c || c.fit === fit) return
-    c.fit = fit
-    await safePut(c)
-  }
-
-  // 记住每本漫画的阅读方式 (page 翻页 / webtoon 竖向滚动)
-  async function setReadMode(id: string, mode: 'page' | 'webtoon') {
-    const c = comics.value.find((x) => x.id === id)
-    if (!c || c.readMode === mode) return
-    c.readMode = mode
-    await safePut(c)
-  }
-
-  async function setSpreadOffset(id: string, offset: 0 | 1) {
-    const comic = comics.value.find((item) => item.id === id)
-    if (!comic || comic.spreadOffset === offset) return
-    comic.spreadOffset = offset
-    await safePut(comic)
-  }
-
-  async function setRotation(id: string, rotation: 0 | 90 | 180 | 270) {
-    const comic = comics.value.find((item) => item.id === id)
-    if (!comic || comic.rotation === rotation) return
-    comic.rotation = rotation
-    await safePut(comic)
-  }
-
-  async function setAutoSpread(id: string, enabled: boolean) {
-    const comic = comics.value.find((item) => item.id === id)
-    if (!comic || !!comic.autoSpread === enabled) return
-    comic.autoSpread = enabled
-    await safePut(comic)
-  }
-
-  async function setAutoCrop(id: string, enabled: boolean) {
-    const comic = comics.value.find((item) => item.id === id)
-    if (!comic || comic.autoCrop === enabled) return
-    comic.autoCrop = enabled
-    await safePut(comic)
-  }
+  const setPageMode = (id: string, mode: 'single' | 'double') => patchComic(id, (c) => c.pageMode === mode ? false : void (c.pageMode = mode))
+  const setPageDir = (id: string, dir: 'ltr' | 'rtl') => patchComic(id, (c) => c.pageDir === dir ? false : void (c.pageDir = dir))
+  const setFitMode = (id: string, fit: 'width' | 'height' | 'actual') => patchComic(id, (c) => c.fit === fit ? false : void (c.fit = fit))
+  const setReadMode = (id: string, mode: 'page' | 'webtoon') => patchComic(id, (c) => c.readMode === mode ? false : void (c.readMode = mode))
+  const setSpreadOffset = (id: string, offset: 0 | 1) => patchComic(id, (c) => c.spreadOffset === offset ? false : void (c.spreadOffset = offset))
+  const setRotation = (id: string, rotation: 0 | 90 | 180 | 270) => patchComic(id, (c) => c.rotation === rotation ? false : void (c.rotation = rotation))
+  const setAutoSpread = (id: string, enabled: boolean) => patchComic(id, (c) => !!c.autoSpread === enabled ? false : void (c.autoSpread = enabled))
+  const setAutoCrop = (id: string, enabled: boolean) => patchComic(id, (c) => c.autoCrop === enabled ? false : void (c.autoCrop = enabled))
 
   async function addBookmark(comicId: string, position: number, label?: string) {
     const b: Bookmark = { id: uid(), comicId, position, label, createdAt: Date.now() }
@@ -673,12 +617,12 @@ export const useLibrary = defineStore('library', () => {
     comic.source.pagePaths = candidate.paths
     comic.source.status = 'available'
     comic.totalPages = candidate.paths.length
-    comic.lastPosition = Math.min(comic.lastPosition, Math.max(0, candidate.paths.length - 1))
+    comic.lastPosition = candidate.paths.length ? Math.min(Math.max(0, comic.lastPosition), candidate.paths.length) : 0
     comic.sourceKey = makeSourceKey(candidate.sourcePath, candidate.size, candidate.modified, candidate.paths)
     comic.sourceId = makeSourceId(candidate.sourcePath)
     comic.contentSignature = makeContentSignature(candidate.size, candidate.modified, candidate.paths)
     comic.source.signature = comic.sourceKey
-    session.delete(id)
+    sessionDelete(id)
     await safePut(comic)
   }
 
@@ -851,7 +795,7 @@ export const useLibrary = defineStore('library', () => {
     try { await db.readingSessions.clear() } catch { /* ignore */ }
     for (const cover of coverUrls.values()) URL.revokeObjectURL(cover.url)
     coverUrls.clear()
-    session.clear()
+    sessionClear()
     restorableIds.clear()
     comics.value = []
     bookmarks.value = []

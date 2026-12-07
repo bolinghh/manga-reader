@@ -1,8 +1,8 @@
-use image::{io::{Limits as ImageLimits, Reader as ImageReader}, ImageFormat};
+use image::{codecs::jpeg::JpegEncoder, io::{Limits as ImageLimits, Reader as ImageReader}};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::{
-    collections::{hash_map::DefaultHasher, HashMap},
+    collections::{hash_map::DefaultHasher, HashMap, VecDeque},
     fs::{self, File},
     hash::{Hash, Hasher},
     io::{Cursor, Read, Seek, SeekFrom},
@@ -21,8 +21,66 @@ mod credentials;
 mod comic_info;
 
 const CACHE_LIMIT_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+const MEMORY_PAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PAGE_BYTES: u64 = 128 * 1024 * 1024;
 const SESSION_TTL_MS: u128 = 30 * 60 * 1000;
+
+#[derive(Default)]
+struct MemoryPageCache {
+    entries: HashMap<(String, usize), Vec<u8>>,
+    order: VecDeque<(String, usize)>,
+    total_bytes: usize,
+}
+
+impl MemoryPageCache {
+    fn get(&mut self, key: &(String, usize)) -> Option<Vec<u8>> {
+        let data = self.entries.get(key)?.clone();
+        if let Some(pos) = self.order.iter().position(|item| item == key) {
+            self.order.remove(pos);
+            self.order.push_back(key.clone());
+        }
+        Some(data)
+    }
+
+    fn insert(&mut self, key: (String, usize), data: Vec<u8>) {
+        if data.len() > MEMORY_PAGE_CACHE_BYTES / 2 {
+            return;
+        }
+        if let Some(prev) = self.entries.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.len());
+            if let Some(pos) = self.order.iter().position(|item| item == &key) {
+                self.order.remove(pos);
+            }
+        }
+        self.total_bytes += data.len();
+        self.entries.insert(key.clone(), data);
+        self.order.push_back(key);
+        while self.total_bytes > MEMORY_PAGE_CACHE_BYTES {
+            let Some(oldest) = self.order.pop_front() else { break };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.len());
+            }
+        }
+    }
+
+    fn invalidate_cache_key(&mut self, cache_key: &str) {
+        self.entries.retain(|(k, _), v| {
+            if k == cache_key {
+                self.total_bytes = self.total_bytes.saturating_sub(v.len());
+                false
+            } else {
+                true
+            }
+        });
+        self.order.retain(|(k, _)| k != cache_key);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.total_bytes = 0;
+    }
+}
 
 #[derive(Clone)]
 struct NativeState {
@@ -32,6 +90,7 @@ struct NativeState {
 struct NativeStateInner {
     sessions: Mutex<HashMap<String, ReaderSession>>,
     watchers: Mutex<HashMap<String, RecommendedWatcher>>,
+    page_cache: Mutex<MemoryPageCache>,
     next_token: AtomicU64,
     cache_root: PathBuf,
     last_cache_sweep: Mutex<Instant>,
@@ -43,6 +102,7 @@ struct ReaderSession {
     cache_key: String,
     kind: SessionKind,
     pages: Arc<Vec<PageSource>>,
+    zip_archive: Option<Arc<Mutex<zip::ZipArchive<File>>>>,
     read_lock: Arc<Mutex<()>>,
     last_access: u128,
 }
@@ -104,6 +164,7 @@ impl NativeState {
             inner: Arc::new(NativeStateInner {
                 sessions: Mutex::new(HashMap::new()),
                 watchers: Mutex::new(HashMap::new()),
+                page_cache: Mutex::new(MemoryPageCache::default()),
                 next_token: AtomicU64::new(1),
                 cache_root,
                 last_cache_sweep: Mutex::new(Instant::now() - Duration::from_secs(10)),
@@ -234,7 +295,7 @@ fn list_7z(path: &Path) -> Result<Vec<(String, u64, PageSource)>, String> {
     Ok(pages)
 }
 
-fn list_zip(path: &Path) -> Result<Vec<(String, u64, PageSource)>, String> {
+fn list_zip_with_archive(path: &Path) -> Result<(Vec<(String, u64, PageSource)>, zip::ZipArchive<File>), String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
     let mut pages = Vec::new();
@@ -250,7 +311,12 @@ fn list_zip(path: &Path) -> Result<Vec<(String, u64, PageSource)>, String> {
         pages.push((name.clone(), entry.size(), PageSource::Zip { entry_index: index, name }));
     }
     sort_page_metadata(&mut pages);
-    Ok(pages)
+    Ok((pages, archive))
+}
+
+#[cfg(test)]
+fn list_zip(path: &Path) -> Result<Vec<(String, u64, PageSource)>, String> {
+    list_zip_with_archive(path).map(|(pages, _)| pages)
 }
 
 fn list_rar(path: &Path) -> Result<Vec<(String, u64, PageSource)>, String> {
@@ -263,7 +329,8 @@ fn list_rar(path: &Path) -> Result<Vec<(String, u64, PageSource)>, String> {
         if !entry.is_file() {
             continue;
         }
-        let name = entry.filename.to_string_lossy().replace('\\', "/");
+        let raw_name = entry.filename.to_string_lossy().to_string();
+        let name = safe_archive_path(&raw_name)?;
         if !is_image_name(&name) {
             continue;
         }
@@ -293,6 +360,7 @@ fn open_reader_source(
         .unwrap_or_default()
         .to_ascii_lowercase();
     let mut listed: Vec<(String, u64, PageSource)> = Vec::new();
+    let mut zip_archive: Option<Arc<Mutex<zip::ZipArchive<File>>>> = None;
     let kind = if extension == "pdf" {
         SessionKind::Pdf
     } else if meta.is_dir() || page_paths.as_ref().is_some_and(|pages| !pages.is_empty()) {
@@ -317,7 +385,9 @@ fn open_reader_source(
         sort_page_metadata(&mut listed);
         SessionKind::Images
     } else if matches!(extension.as_str(), "cbz" | "zip") {
-        listed = list_zip(&source_path)?;
+        let (pages, archive) = list_zip_with_archive(&source_path)?;
+        listed = pages;
+        zip_archive = Some(Arc::new(Mutex::new(archive)));
         SessionKind::Archive
     } else if matches!(extension.as_str(), "cbr" | "rar") {
         listed = list_rar(&source_path)?;
@@ -354,6 +424,7 @@ fn open_reader_source(
                 cache_key,
                 kind,
                 pages,
+                zip_archive,
                 read_lock,
                 last_access: now_millis(),
             },
@@ -376,6 +447,28 @@ fn close_reader_source(state: tauri::State<'_, NativeState>, token: String) {
     }
 }
 
+fn atomic_write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_name = format!(
+        ".{}.tmp.{}.{}",
+        path.file_name().and_then(|v| v.to_str()).unwrap_or("cache"),
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    let tmp = path.with_file_name(tmp_name);
+    let res = (|| {
+        fs::write(&tmp, data)?;
+        fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
 fn cache_path(state: &NativeState, session: &ReaderSession, name: &str) -> PathBuf {
     state
         .inner
@@ -392,17 +485,26 @@ fn read_page(session: &ReaderSession, page: usize) -> Result<Vec<u8>, String> {
     let bytes = match source {
         PageSource::Direct(path) => fs::read(path).map_err(|error| error.to_string())?,
         PageSource::Zip { entry_index, .. } => {
-            let file = File::open(&session.path).map_err(|error| error.to_string())?;
-            let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
-            let mut entry = archive
-                .by_index(*entry_index)
-                .map_err(|error| error.to_string())?;
-            if entry.size() > MAX_PAGE_BYTES {
-                return Err("archive page exceeds the 128 MB safety limit".to_string());
+            if let Some(archive_handle) = &session.zip_archive {
+                let mut archive = archive_handle.lock().map_err(|_| "archive handle unavailable".to_string())?;
+                let mut entry = archive.by_index(*entry_index).map_err(|error| error.to_string())?;
+                if entry.size() > MAX_PAGE_BYTES {
+                    return Err("archive page exceeds the 128 MB safety limit".to_string());
+                }
+                let mut data = Vec::with_capacity(entry.size() as usize);
+                entry.read_to_end(&mut data).map_err(|error| error.to_string())?;
+                data
+            } else {
+                let file = File::open(&session.path).map_err(|error| error.to_string())?;
+                let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
+                let mut entry = archive.by_index(*entry_index).map_err(|error| error.to_string())?;
+                if entry.size() > MAX_PAGE_BYTES {
+                    return Err("archive page exceeds the 128 MB safety limit".to_string());
+                }
+                let mut data = Vec::with_capacity(entry.size() as usize);
+                entry.read_to_end(&mut data).map_err(|error| error.to_string())?;
+                data
             }
-            let mut data = Vec::with_capacity(entry.size() as usize);
-            entry.read_to_end(&mut data).map_err(|error| error.to_string())?;
-            data
         }
         PageSource::Rar { name } => {
             let mut archive = unrar::Archive::new(&session.path)
@@ -482,10 +584,7 @@ fn read_rar_through(state: &NativeState, session: &ReaderSession, target: usize)
             if data.len() as u64 > MAX_PAGE_BYTES {
                 return Err("archive page exceeds the 128 MB safety limit".to_string());
             }
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(&path, &data);
+            let _ = atomic_write_file(&path, &data);
             if entry_name == target_name {
                 maybe_enforce_cache_limit(state);
                 return Ok(data);
@@ -537,10 +636,7 @@ fn read_7z_through(state: &NativeState, session: &ReaderSession, target: usize) 
             if data.len() as u64 > MAX_PAGE_BYTES {
                 return Err(sevenz_rust::Error::other("archive page exceeds the 128 MB safety limit"));
             }
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(&path, &data);
+            let _ = atomic_write_file(&path, &data);
             if entry_name == target_name {
                 found = Some(data);
                 return Ok(false);
@@ -553,33 +649,54 @@ fn read_7z_through(state: &NativeState, session: &ReaderSession, target: usize) 
 }
 
 fn read_cached_page(state: &NativeState, session: &ReaderSession, page: usize) -> Result<Vec<u8>, String> {
+    if let Some(PageSource::Direct(path)) = session.pages.get(page) {
+        let bytes = fs::read(path).map_err(|error| error.to_string())?;
+        if bytes.len() as u64 > MAX_PAGE_BYTES {
+            return Err("page exceeds the 128 MB safety limit".to_string());
+        }
+        return Ok(bytes);
+    }
+    let mem_key = (session.cache_key.clone(), page);
+    if let Ok(mut cache) = state.inner.page_cache.lock() {
+        if let Some(hit) = cache.get(&mem_key) {
+            return Ok(hit);
+        }
+    }
     // Solid RAR / 7z archives must be traversed sequentially, even when several pages are requested together.
     let _guard = if matches!(session.pages.first(), Some(PageSource::Rar { .. } | PageSource::SevenZ { .. })) {
         Some(session.read_lock.lock().map_err(|_| "archive is unavailable")?)
     } else {
         None
     };
-    let path = cache_path(state, session, &format!("page-{page}.bin"));
-    if let Ok(data) = fs::read(&path) {
-        if let Ok(file) = File::open(&path) {
-            let _ = file.set_modified(SystemTime::now());
+    if matches!(session.pages.get(page), Some(PageSource::Rar { .. } | PageSource::SevenZ { .. })) {
+        let path = cache_path(state, session, &format!("page-{page}.bin"));
+        if let Ok(data) = fs::read(&path) {
+            if let Ok(file) = File::open(&path) {
+                let _ = file.set_modified(SystemTime::now());
+            }
+            if let Ok(mut cache) = state.inner.page_cache.lock() {
+                cache.insert(mem_key, data.clone());
+            }
+            return Ok(data);
         }
-        return Ok(data);
     }
-    if matches!(session.pages.get(page), Some(PageSource::Rar { .. })) {
-        return read_rar_through(state, session, page);
+    let data = if matches!(session.pages.get(page), Some(PageSource::Rar { .. })) {
+        read_rar_through(state, session, page)?
+    } else if matches!(session.pages.get(page), Some(PageSource::SevenZ { .. })) {
+        read_7z_through(state, session, page)?
+    } else {
+        read_page(session, page)?
+    };
+    if let Ok(mut cache) = state.inner.page_cache.lock() {
+        cache.insert(mem_key, data.clone());
     }
-    if matches!(session.pages.get(page), Some(PageSource::SevenZ { .. })) {
-        return read_7z_through(state, session, page);
-    }
-    let data = read_page(session, page)?;
     Ok(data)
 }
 
 fn thumbnail_bytes(state: &NativeState, session: &ReaderSession, page: usize) -> Result<Vec<u8>, String> {
     let filename = match session.pages.get(page) {
-        Some(PageSource::Direct(path)) => format!("thumb-{page}-{}.webp", source_cache_key(path)),
-        _ => format!("thumb-{page}.webp"),
+        Some(PageSource::Direct(path)) => format!("thumb-{page}-{}.jpg", source_cache_key(path)),
+        _ => format!("thumb-{page}.jpg"),
     };
     let path = cache_path(state, session, &filename);
     if let Ok(data) = fs::read(&path) {
@@ -597,16 +714,12 @@ fn thumbnail_bytes(state: &NativeState, session: &ReaderSession, page: usize) ->
     limits.max_alloc = Some(512 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().map_err(|error| error.to_string())?;
-    let thumb = image.thumbnail(240, 240);
-    let mut cursor = Cursor::new(Vec::new());
-    thumb
-        .write_to(&mut cursor, ImageFormat::WebP)
-        .map_err(|error| error.to_string())?;
+    let thumb = image.thumbnail(240, 240).into_rgb8();
+    let mut cursor = Cursor::new(Vec::with_capacity(16 * 1024));
+    let mut encoder = JpegEncoder::new_with_quality(&mut cursor, 80);
+    encoder.encode_image(&thumb).map_err(|error| error.to_string())?;
     let bytes = cursor.into_inner();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(&path, &bytes);
+    let _ = atomic_write_file(&path, &bytes);
     maybe_enforce_cache_limit(state);
     Ok(bytes)
 }
@@ -687,13 +800,21 @@ fn clear_reader_cache(state: tauri::State<'_, NativeState>, scope: Option<String
         keys.sort();
         keys.dedup();
         for key in keys {
+            if let Ok(mut cache) = state.inner.page_cache.lock() {
+                cache.invalidate_cache_key(&key);
+            }
             let target = state.inner.cache_root.join(key);
             if target.exists() {
                 fs::remove_dir_all(&target).map_err(|error| error.to_string())?;
             }
         }
-    } else if state.inner.cache_root.exists() {
-        fs::remove_dir_all(&state.inner.cache_root).map_err(|error| error.to_string())?;
+    } else {
+        if let Ok(mut cache) = state.inner.page_cache.lock() {
+            cache.clear();
+        }
+        if state.inner.cache_root.exists() {
+            fs::remove_dir_all(&state.inner.cache_root).map_err(|error| error.to_string())?;
+        }
     }
     fs::create_dir_all(&state.inner.cache_root).map_err(|error| error.to_string())
 }
@@ -748,18 +869,68 @@ fn unwatch_library_root(state: tauri::State<'_, NativeState>, path: String) {
 fn range_response(path: &Path, range: Option<&str>) -> Result<tauri::http::Response<Vec<u8>>, String> {
     let mut file = File::open(path).map_err(|error| error.to_string())?;
     let total = file.metadata().map_err(|error| error.to_string())?.len();
+    if total == 0 {
+        if range.is_some() {
+            return tauri::http::Response::builder()
+                .status(416)
+                .header("Content-Range", "bytes */0")
+                .header("Accept-Ranges", "bytes")
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Cross-Origin-Resource-Policy", "cross-origin")
+                .body(Vec::new())
+                .map_err(|error| error.to_string());
+        }
+        return tauri::http::Response::builder()
+            .status(200)
+            .header("Content-Type", "application/pdf")
+            .header("Accept-Ranges", "bytes")
+            .header("Content-Length", "0")
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
+            .header("Cross-Origin-Resource-Policy", "cross-origin")
+            .body(Vec::new())
+            .map_err(|error| error.to_string());
+    }
     let (start, end, partial) = if let Some(value) = range.and_then(|value| value.strip_prefix("bytes=")) {
-        let (start, end) = value.split_once('-').unwrap_or((value, ""));
-        let start = start.parse::<u64>().unwrap_or(0).min(total.saturating_sub(1));
-        let end = end
-            .parse::<u64>()
-            .unwrap_or_else(|_| (start + 1024 * 1024 - 1).min(total.saturating_sub(1)))
-            .min(total.saturating_sub(1));
-        (start, end.max(start), true)
+        let (start_s, end_s) = value.split_once('-').unwrap_or((value, ""));
+        let (start, end) = if start_s.is_empty() {
+            let suffix = end_s.parse::<u64>().map_err(|_| "invalid range suffix".to_string())?;
+            if suffix == 0 {
+                return tauri::http::Response::builder()
+                    .status(416)
+                    .header("Content-Range", format!("bytes */{total}"))
+                    .header("Accept-Ranges", "bytes")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .header("Cross-Origin-Resource-Policy", "cross-origin")
+                    .body(Vec::new())
+                    .map_err(|error| error.to_string());
+            }
+            let start = total.saturating_sub(suffix);
+            (start, total - 1)
+        } else {
+            let start = start_s.parse::<u64>().map_err(|_| "invalid range start".to_string())?;
+            let end = if end_s.is_empty() {
+                (start + 1024 * 1024 - 1).min(total - 1)
+            } else {
+                end_s.parse::<u64>().map_err(|_| "invalid range end".to_string())?.min(total - 1)
+            };
+            if start >= total || start > end {
+                return tauri::http::Response::builder()
+                    .status(416)
+                    .header("Content-Range", format!("bytes */{total}"))
+                    .header("Accept-Ranges", "bytes")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .header("Cross-Origin-Resource-Policy", "cross-origin")
+                    .body(Vec::new())
+                    .map_err(|error| error.to_string());
+            }
+            (start, end)
+        };
+        (start, end, true)
     } else {
-        (0, total.saturating_sub(1), false)
+        (0, total - 1, false)
     };
-    let length = end.saturating_sub(start) + 1;
+    let length = end - start + 1;
     file.seek(SeekFrom::Start(start)).map_err(|error| error.to_string())?;
     let mut bytes = Vec::with_capacity(length as usize);
     file.take(length).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
@@ -797,7 +968,7 @@ fn protocol_response(state: &NativeState, request: tauri::http::Request<Vec<u8>>
             .parse::<usize>()
             .map_err(|_| "invalid page index".to_string())?;
         let (bytes, content_type) = if parts[1] == "thumb" {
-            (thumbnail_bytes(state, &session, page)?, "image/webp".to_string())
+            (thumbnail_bytes(state, &session, page)?, "image/jpeg".to_string())
         } else if parts[1] == "page" {
             let name = match session.pages.get(page) {
                 Some(PageSource::Direct(path)) => path.to_string_lossy().to_string(),
@@ -831,6 +1002,120 @@ fn protocol_response(state: &NativeState, request: tauri::http::Request<Vec<u8>>
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeBookCandidate {
+    root_path: String,
+    source_path: String,
+    title: String,
+    kind: &'static str,
+    paths: Vec<String>,
+    size: u64,
+    modified: u128,
+}
+
+fn is_archive_name(name: &str) -> bool {
+    matches!(
+        Path::new(name)
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "cbz" | "cbr" | "cb7" | "zip" | "rar" | "7z"
+    )
+}
+
+fn scan_directory_impl(root_path: &str) -> Result<Vec<NativeBookCandidate>, String> {
+    let root = Path::new(root_path);
+    if !root.is_dir() {
+        return Err("scan root is not a directory".to_string());
+    }
+    let mut stack = vec![root.to_path_buf()];
+    let mut image_groups: HashMap<PathBuf, Vec<(String, u64, u128)>> = HashMap::new();
+    let mut candidates: Vec<NativeBookCandidate> = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if !ft.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|v| v.to_str()) else { continue };
+            let lower = name.to_ascii_lowercase();
+            let is_pdf = lower.ends_with(".pdf");
+            if is_image_name(&lower) {
+                let meta = entry.metadata().ok();
+                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let mtime = meta
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                image_groups
+                    .entry(dir.clone())
+                    .or_default()
+                    .push((path.to_string_lossy().to_string(), size, mtime));
+            } else if is_pdf || is_archive_name(&lower) {
+                let meta = entry.metadata().ok();
+                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let mtime = meta
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let title = Path::new(name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(name)
+                    .to_string();
+                let path_str = path.to_string_lossy().to_string();
+                candidates.push(NativeBookCandidate {
+                    root_path: root_path.to_string(),
+                    source_path: path_str.clone(),
+                    title,
+                    kind: if is_pdf { "pdf" } else { "archive" },
+                    paths: vec![path_str],
+                    size,
+                    modified: mtime,
+                });
+            }
+        }
+    }
+    for (parent, mut items) in image_groups {
+        items.sort_by(|a, b| natord::compare(&a.0, &b.0));
+        let size: u64 = items.iter().map(|i| i.1).sum();
+        let modified: u128 = items.iter().map(|i| i.2).max().unwrap_or(0);
+        let paths: Vec<String> = items.into_iter().map(|i| i.0).collect();
+        let title = parent
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(root_path)
+            .to_string();
+        candidates.push(NativeBookCandidate {
+            root_path: root_path.to_string(),
+            source_path: parent.to_string_lossy().to_string(),
+            title,
+            kind: "images",
+            paths,
+            size,
+            modified,
+        });
+    }
+    candidates.sort_by(|a, b| natord::compare(&a.source_path, &b.source_path));
+    Ok(candidates)
+}
+
+#[tauri::command]
+fn scan_library_directory(root_path: String) -> Result<Vec<NativeBookCandidate>, String> {
+    scan_directory_impl(&root_path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let state = NativeState::new();
@@ -854,6 +1139,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             startup_files,
+            scan_library_directory,
             open_reader_source,
             close_reader_source,
             get_cache_stats,
@@ -934,5 +1220,128 @@ mod tests {
         ];
         sort_page_metadata(&mut pages);
         assert_eq!(pages.into_iter().map(|item| item.0).collect::<Vec<_>>(), vec!["1.jpg", "2.jpg", "10.jpg"]);
+    }
+
+    #[test]
+    fn range_response_handles_empty_and_out_of_bounds_ranges() {
+        let empty = temp_path("empty.pdf");
+        fs::write(&empty, b"").unwrap();
+        assert_eq!(range_response(&empty, None).unwrap().status(), 200);
+        assert_eq!(range_response(&empty, Some("bytes=0-10")).unwrap().status(), 416);
+        let _ = fs::remove_file(&empty);
+
+        let small = temp_path("small.pdf");
+        fs::write(&small, b"0123456789").unwrap();
+        assert_eq!(range_response(&small, Some("bytes=10-20")).unwrap().status(), 416);
+        assert_eq!(range_response(&small, Some("bytes=5-2")).unwrap().status(), 416);
+        let suffix = range_response(&small, Some("bytes=-4")).unwrap();
+        assert_eq!(suffix.status(), 206);
+        assert_eq!(suffix.body(), b"6789");
+        let _ = fs::remove_file(&small);
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_rust_pipeline() {
+        let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/蓝锁 第001话");
+        if !testdata.is_dir() {
+            println!("BENCH_A skipped: testdata missing");
+            return;
+        }
+        let mut jpgs: Vec<PathBuf> = fs::read_dir(&testdata)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("jpg")))
+            .collect();
+        jpgs.sort_by(|a, b| natord::compare(&a.to_string_lossy(), &b.to_string_lossy()));
+
+        let cbz_path = temp_path("bench-75.cbz");
+        {
+            let file = File::create(&cbz_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            for p in &jpgs {
+                let name = p.file_name().unwrap().to_string_lossy();
+                writer.start_file(name, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+                writer.write_all(&fs::read(p).unwrap()).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+
+        let state = NativeState::new();
+        let (listed, archive) = list_zip_with_archive(&cbz_path).unwrap();
+        let cache_key = format!("bench-{}", now_millis());
+        let pages: Arc<Vec<PageSource>> = Arc::new(listed.iter().map(|(_, _, s)| s.clone()).collect());
+        let session = ReaderSession {
+            path: cbz_path.clone(),
+            cache_key: cache_key.clone(),
+            kind: SessionKind::Archive,
+            pages,
+            zip_archive: Some(Arc::new(Mutex::new(archive))),
+            read_lock: Arc::new(Mutex::new(())),
+            last_access: now_millis(),
+        };
+
+        // A1: 75 cold zip reads (reused ZipArchive) + 75 hot reads (MemoryPageCache)
+        let mut a1_cold = Vec::with_capacity(session.pages.len());
+        let mut a1_hot = Vec::with_capacity(session.pages.len());
+        let mut total_bytes = 0usize;
+        for i in 0..session.pages.len() {
+            let t0 = Instant::now();
+            let bytes = read_cached_page(&state, &session, i).unwrap();
+            a1_cold.push(t0.elapsed().as_secs_f64() * 1000.0);
+            total_bytes += bytes.len();
+        }
+        for i in 0..session.pages.len() {
+            let idx = (i * 17) % session.pages.len();
+            let t0 = Instant::now();
+            let bytes = read_cached_page(&state, &session, idx).unwrap();
+            a1_hot.push(t0.elapsed().as_secs_f64() * 1000.0);
+            total_bytes += bytes.len();
+        }
+        let mut a1_all = Vec::with_capacity(a1_cold.len() + a1_hot.len());
+        a1_all.extend_from_slice(&a1_cold);
+        a1_all.extend_from_slice(&a1_hot);
+        a1_all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let a1_mean: f64 = a1_all.iter().sum::<f64>() / a1_all.len() as f64;
+        let a1_p95 = a1_all[((a1_all.len() - 1) as f64 * 0.95).round() as usize];
+        let a1_cold_mean: f64 = a1_cold.iter().sum::<f64>() / a1_cold.len() as f64;
+        let a1_hot_mean: f64 = a1_hot.iter().sum::<f64>() / a1_hot.len() as f64;
+        println!("BENCH_A1 zip_read (75x2=150 reads, {:.2}MB total): mean={a1_mean:.4}ms (cold={a1_cold_mean:.4}ms hot={a1_hot_mean:.4}ms) p95={a1_p95:.4}ms total={:.2}ms", total_bytes as f64 / (1024.0 * 1024.0), a1_all.iter().sum::<f64>());
+
+        // A2: 20 cold thumbnail generations
+        let count = session.pages.len().min(20);
+        let mut a2_times = Vec::with_capacity(count);
+        let mut thumb_bytes_total = 0usize;
+        for i in 0..count {
+            let t0 = Instant::now();
+            let thumb = thumbnail_bytes(&state, &session, i).unwrap();
+            a2_times.push(t0.elapsed().as_secs_f64() * 1000.0);
+            thumb_bytes_total += thumb.len();
+        }
+        a2_times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let a2_mean: f64 = a2_times.iter().sum::<f64>() / a2_times.len() as f64;
+        let a2_p95 = a2_times[((a2_times.len() - 1) as f64 * 0.95).round() as usize];
+        println!("BENCH_A2 thumbnails (20 pages cold, out={:.1}KB): mean={a2_mean:.2}ms p95={a2_p95:.2}ms total={:.2}ms", thumb_bytes_total as f64 / 1024.0, a2_times.iter().sum::<f64>());
+
+        // A3: directory walk & metadata on 500 files across 10 chapter dirs
+        let scan_dir = temp_path("bench-scan");
+        let sample_bytes = fs::read(&jpgs[0]).unwrap();
+        for ch in 0..10 {
+            let dir = scan_dir.join(format!("ch_{ch:02}"));
+            fs::create_dir_all(&dir).unwrap();
+            for p in 0..50 {
+                fs::write(dir.join(format!("{p:03}.jpg")), &sample_bytes[..1024]).unwrap();
+            }
+        }
+        let t0 = Instant::now();
+        let scanned = scan_directory_impl(&scan_dir.to_string_lossy()).unwrap();
+        let count_files: usize = scanned.iter().map(|c| c.size as usize).sum();
+        let a3_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        println!("BENCH_A3 rust_dir_scan_500_files: elapsed={a3_ms:.2}ms books={} bytes={count_files}", scanned.len());
+
+        let _ = fs::remove_dir_all(&scan_dir);
+        let _ = fs::remove_dir_all(state.inner.cache_root.join(&cache_key));
+        let _ = fs::remove_file(&cbz_path);
     }
 }

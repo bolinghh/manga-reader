@@ -4,16 +4,12 @@ import { normalizeRect, throwIfAborted } from '../utils/translationImage'
 import { ensureOCRRuntime } from './ocrRuntime'
 import { indexTranslateBatches, indexTranslateEntries, indexTranslatePrompt } from './indexTranslate'
 import { parseTypesettingGeometry } from './typesettingGeometry'
-import { localOCREndpoint, localTencentEndpoint, translateProviderBlocks, type ServiceRequest } from './translationProviders'
+import { localOCREndpoint, localTencentEndpoint, serviceURL, translateProviderBlocks, type ServiceRequest } from './translationProviders'
 
 const MAX_RESPONSE_BYTES = 2_000_000
 const languageNames: Record<string, string> = { auto: 'automatically detected language', ja: 'Japanese', en: 'English', ko: 'Korean', 'zh-Hans': 'Simplified Chinese', 'zh-Hant': 'Traditional Chinese', fr: 'French', es: 'Spanish', de: 'German' }
 export function translationEndpoint(value: string) {
-  let url: URL
-  try { url = new URL(value.trim()) } catch { throw new Error('请填写有效的服务地址，例如 https://服务域名/v1。') }
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) throw new Error('云端服务请使用 HTTPS；本机服务可以使用 HTTP。')
-  if (url.username || url.password || url.search || url.hash) throw new Error('服务地址不能包含用户名、密码、查询参数或片段。')
+  const url = serviceURL(value, '请填写有效的服务地址，例如 https://服务域名/v1。')
   const path = url.pathname.replace(/\/+$/, '')
   url.pathname = path.endsWith('/chat/completions') ? path : path + '/chat/completions'
   return url.toString()
@@ -29,9 +25,7 @@ export function serviceError(status: number) {
   return `翻译请求失败（${status}），请检查服务设置。`
 }
 
-export const requestService: ServiceRequest = async (kind, endpoint, body, config, signal, extra = {}) => {
-  throwIfAborted(signal)
-  if (kind === 'ocr' || kind === 'ocr-model') await ensureOCRRuntime(endpoint, signal)
+async function withCancelAndTimeout<T>(signal: AbortSignal, messages: { timeout: string; network: string }, run: (id: string, abortSignal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController(), id = crypto.randomUUID()
   let timedOut = false
   const abort = () => {
@@ -41,33 +35,42 @@ export const requestService: ServiceRequest = async (kind, endpoint, body, confi
   signal.addEventListener('abort', abort, { once: true })
   const timer = window.setTimeout(() => { timedOut = true; abort() }, 120_000)
   try {
-    const payload = JSON.stringify(body)
-    let value: unknown
-    if (isTauri()) value = await invoke('translation_service_request', { requestId: id, kind, endpoint, payload, apiKey: kind === 'deepl' ? config.apiKey.trim() : '', extra })
-    else {
-      const relay = kind === 'tencent'
-      const url = new URL(relay ? localTencentEndpoint(config.ocrEndpoint) : endpoint)
-      if (kind === 'mymemory') Object.entries(body).forEach(([key, item]) => url.searchParams.set(key, String(item)))
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (kind === 'deepl') headers.Authorization = `DeepL-Auth-Key ${config.apiKey.trim()}`
-      const response = await fetch(url, { method: kind === 'mymemory' ? 'GET' : 'POST', ...(kind === 'mymemory' ? {} : { body: relay ? JSON.stringify({ payload, headers: extra }) : payload, headers }), signal: controller.signal, credentials: 'omit', redirect: 'error' })
-      if (relay && response.status === 404) throw new Error('本地服务尚未支持腾讯云连接，请重启项目里的 OCR 服务后重试。')
-      if (relay) value = await boundedJson(response)
-      if (relay && !response.ok) {
-        const reason = (value as { bridgeError?: string })?.bridgeError
-        throw new Error(reason === 'upstream_connection' ? '本机服务无法连接腾讯云，请检查电脑网络或代理设置后重试。' : reason === 'invalid_request' ? '腾讯云请求格式无效，请检查服务设置后重试。' : '本机服务未收到有效的腾讯云响应，请稍后重试。')
-      }
-      if (!response.ok) throw new Error(kind === 'ocr' ? '本地 OCR 暂时无法识别，请检测服务状态或缩小框选范围。' : serviceError(response.status))
-      if (!relay) value = await boundedJson(response)
-    }
+    const value = await run(id, controller.signal)
     throwIfAborted(signal)
     return value
   } catch (cause) {
-    if (timedOut) throw new Error(kind === 'ocr' ? '本地 OCR 超时。首次使用可能正在加载模型，请稍后重试。' : '翻译请求超时，请稍后重试。')
+    if (timedOut) throw new Error(messages.timeout)
     throwIfAborted(signal)
-    if (cause instanceof TypeError) throw new Error(kind === 'ocr' || kind === 'tencent' ? '无法连接本地服务，请先启动或重启 OCR 服务，并在设置中检测连接。' : '无法连接翻译服务，请检查网络；浏览器模式还需要服务允许跨域访问。')
+    if (cause instanceof TypeError) throw new Error(messages.network)
     throw typeof cause === 'string' ? new Error(cause) : cause
   } finally { window.clearTimeout(timer); signal.removeEventListener('abort', abort) }
+}
+
+export const requestService: ServiceRequest = async (kind, endpoint, body, config, signal, extra = {}) => {
+  throwIfAborted(signal)
+  if (kind === 'ocr' || kind === 'ocr-model') await ensureOCRRuntime(endpoint, signal)
+  return withCancelAndTimeout(signal, {
+    timeout: kind === 'ocr' ? '本地 OCR 超时。首次使用可能正在加载模型，请稍后重试。' : '翻译请求超时，请稍后重试。',
+    network: kind === 'ocr' || kind === 'tencent' ? '无法连接本地服务，请先启动或重启 OCR 服务，并在设置中检测连接。' : '无法连接翻译服务，请检查网络；浏览器模式还需要服务允许跨域访问。',
+  }, async (id, abortSignal) => {
+    const payload = JSON.stringify(body)
+    if (isTauri()) return invoke('translation_service_request', { requestId: id, kind, endpoint, payload, apiKey: kind === 'deepl' ? config.apiKey.trim() : '', extra })
+    const relay = kind === 'tencent'
+    const url = new URL(relay ? localTencentEndpoint(config.ocrEndpoint) : endpoint)
+    if (kind === 'mymemory') Object.entries(body).forEach(([key, item]) => url.searchParams.set(key, String(item)))
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (kind === 'deepl') headers.Authorization = `DeepL-Auth-Key ${config.apiKey.trim()}`
+    const response = await fetch(url, { method: kind === 'mymemory' ? 'GET' : 'POST', ...(kind === 'mymemory' ? {} : { body: relay ? JSON.stringify({ payload, headers: extra }) : payload, headers }), signal: abortSignal, credentials: 'omit', redirect: 'error' })
+    if (relay && response.status === 404) throw new Error('本地服务尚未支持腾讯云连接，请重启项目里的 OCR 服务后重试。')
+    let value: unknown
+    if (relay) value = await boundedJson(response)
+    if (relay && !response.ok) {
+      const reason = (value as { bridgeError?: string })?.bridgeError
+      throw new Error(reason === 'upstream_connection' ? '本机服务无法连接腾讯云，请检查电脑网络或代理设置后重试。' : reason === 'invalid_request' ? '腾讯云请求格式无效，请检查服务设置后重试。' : '本机服务未收到有效的腾讯云响应，请稍后重试。')
+    }
+    if (!response.ok) throw new Error(kind === 'ocr' ? '本地 OCR 暂时无法识别，请检测服务状态或缩小框选范围。' : serviceError(response.status))
+    return relay ? value : boundedJson(response)
+  })
 }
 export async function checkLocalOCR(endpoint: string, signal: AbortSignal) {
   await ensureOCRRuntime(endpoint, signal)
@@ -118,46 +121,30 @@ export async function requestTranslation(config: TranslationConfig, messages: un
   const endpoint = translationEndpoint(config.endpoint)
   const index = config.provider === 'indextranslate'
   const body = { model: config.model.trim(), messages, stream: false, ...(index ? { temperature: 0, max_tokens: 2048, chat_template_kwargs: { enable_thinking: false } } : config.jsonMode ? { response_format: { type: 'json_object' } } : {}) }
-  const controller = new AbortController()
-  const id = crypto.randomUUID()
-  let timedOut = false
-  const abort = () => {
-    controller.abort()
-    if (isTauri()) void invoke('cancel_translation_request', { requestId: id }).catch(() => undefined)
+  const response = await withCancelAndTimeout(signal, {
+    timeout: '翻译请求超时，请稍后重试或缩小翻译范围。',
+    network: '无法连接翻译服务。请检查地址和网络；浏览器模式还需要服务允许跨域访问。',
+  }, async (id, abortSignal) => {
+    if (isTauri()) return invoke('translation_request', { requestId: id, endpoint, apiKey: config.apiKey.trim(), body })
+    const result = await fetch(endpoint, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(config.apiKey.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : {}) },
+      body: JSON.stringify(body), signal: abortSignal, redirect: 'error', credentials: 'omit',
+    })
+    if (!result.ok) throw new Error(serviceError(result.status))
+    return boundedJson(result)
+  })
+  const choice = (response as { choices?: { finish_reason?: string; message?: { content?: unknown; refusal?: unknown } }[] })?.choices?.[0]
+  if (choice?.finish_reason === 'length') throw new Error('服务输出被截断，请缩小框选范围或提高服务输出上限后重试。')
+  if (choice?.finish_reason === 'content_filter' || choice?.message?.refusal) throw new Error('服务未能处理这些内容，请换用其他服务或缩小翻译范围。')
+  const content = choice?.message?.content
+  if (typeof content !== 'string' || !content.trim()) throw new Error('服务没有返回译文，请确认模型和接口兼容。')
+  const result = index && content.includes('</think>') ? content.split('</think>').pop()! : content
+  const cleaned = result.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
+  try { return JSON.parse(cleaned) }
+  catch {
+    if (index && cleaned && !/^(?:[\{\[]|<think>)/i.test(cleaned)) return cleaned
+    throw new Error('服务返回的结果格式不正确，请重试或更换模型。')
   }
-  signal.addEventListener('abort', abort, { once: true })
-  const timer = window.setTimeout(() => { timedOut = true; abort() }, 120_000)
-  try {
-    let response: unknown
-    if (isTauri()) response = await invoke('translation_request', { requestId: id, endpoint, apiKey: config.apiKey.trim(), body })
-    else {
-      const result = await fetch(endpoint, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...(config.apiKey.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : {}) },
-        body: JSON.stringify(body), signal: controller.signal, redirect: 'error', credentials: 'omit',
-      })
-      if (!result.ok) throw new Error(serviceError(result.status))
-      response = await boundedJson(result)
-    }
-    throwIfAborted(signal)
-    const choice = (response as { choices?: { finish_reason?: string; message?: { content?: unknown; refusal?: unknown } }[] })?.choices?.[0]
-    if (choice?.finish_reason === 'length') throw new Error('服务输出被截断，请缩小框选范围或提高服务输出上限后重试。')
-    if (choice?.finish_reason === 'content_filter' || choice?.message?.refusal) throw new Error('服务未能处理这些内容，请换用其他服务或缩小翻译范围。')
-    const content = choice?.message?.content
-    if (typeof content !== 'string' || !content.trim()) throw new Error('服务没有返回译文，请确认模型和接口兼容。')
-    const result = index && content.includes('</think>') ? content.split('</think>').pop()! : content
-    const cleaned = result.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
-    try { return JSON.parse(cleaned) }
-    catch {
-      if (index && cleaned && !/^(?:[\{\[]|<think>)/i.test(cleaned)) return cleaned
-      throw new Error('服务返回的结果格式不正确，请重试或更换模型。')
-    }
-  } catch (error) {
-    if (timedOut) throw new Error('翻译请求超时，请稍后重试或缩小翻译范围。')
-    throwIfAborted(signal)
-    if (error instanceof TypeError) throw new Error('无法连接翻译服务。请检查地址和网络；浏览器模式还需要服务允许跨域访问。')
-    if (typeof error === 'string') throw new Error(error)
-    throw error
-  } finally { window.clearTimeout(timer); signal.removeEventListener('abort', abort) }
 }
 
 export function parseRecognition(value: unknown, region?: TranslationRect): TranslationBlock[] {

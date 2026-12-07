@@ -38,6 +38,7 @@ pub fn parse_comic_info_xml(xml: &str) -> Option<ComicInfoMeta> {
     let mut buf = Vec::new();
     let mut depth = 0usize;
     let mut current_tag = String::new();
+    let mut text_buf = String::new();
     let mut has_root = false;
 
     loop {
@@ -48,18 +49,14 @@ pub fn parse_comic_info_xml(xml: &str) -> Option<ComicInfoMeta> {
                     has_root = true;
                 } else if depth == 1 && has_root {
                     current_tag = name;
+                    text_buf.clear();
                 }
                 depth += 1;
             }
             Ok(Event::End(_)) => {
                 depth = depth.saturating_sub(1);
-                if depth <= 1 {
-                    current_tag.clear();
-                }
-            }
-            Ok(Event::Text(e)) if depth == 2 && has_root && !current_tag.is_empty() => {
-                if let Ok(raw) = e.unescape() {
-                    let val = raw.trim().to_string();
+                if depth == 1 && has_root && !current_tag.is_empty() {
+                    let val = text_buf.trim().to_string();
                     if !val.is_empty() {
                         match current_tag.as_str() {
                             "title" => meta.title = Some(val),
@@ -77,13 +74,20 @@ pub fn parse_comic_info_xml(xml: &str) -> Option<ComicInfoMeta> {
                             _ => {}
                         }
                     }
+                    text_buf.clear();
+                    current_tag.clear();
+                } else if depth == 0 {
+                    current_tag.clear();
+                    text_buf.clear();
+                }
+            }
+            Ok(Event::Text(e)) if depth == 2 && has_root && !current_tag.is_empty() => {
+                if let Ok(raw) = e.unescape() {
+                    text_buf.push_str(&raw);
                 }
             }
             Ok(Event::CData(e)) if depth == 2 && has_root && !current_tag.is_empty() => {
-                let val = String::from_utf8_lossy(e.as_ref()).trim().to_string();
-                if !val.is_empty() && current_tag == "summary" {
-                    meta.summary = Some(val);
-                }
+                text_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
             }
             Ok(Event::Eof) => break,
             Err(_) => return None,
@@ -200,4 +204,18 @@ pub fn read_comic_info(path: String) -> Result<Option<ComicInfoMeta>, String> {
     };
     let text = String::from_utf8_lossy(&bytes);
     Ok(parse_comic_info_xml(&text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_xml_entities_and_cdata_without_truncation() {
+        let xml = r#"<ComicInfo><Title>Tom &amp; Jerry</Title><Summary><![CDATA[First & Second]]></Summary><Year>2026</Year></ComicInfo>"#;
+        let meta = parse_comic_info_xml(xml).unwrap();
+        assert_eq!(meta.title.as_deref(), Some("Tom & Jerry"));
+        assert_eq!(meta.summary.as_deref(), Some("First & Second"));
+        assert_eq!(meta.year, Some(2026));
+    }
 }

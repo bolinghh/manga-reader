@@ -13,14 +13,19 @@ import { listenNativeDrops } from './services/nativeFiles'
 import { useReaderSession } from './composables/useReaderSession'
 
 const lib = useLibrary()
+const translationSettings = useTranslationSettings()
 const translationJobs = useTranslationJobs()
 const { view, activeComic, activeFiles, activeTargetPage, openComic, back } = useReaderSession(comic => lib.resolveFiles(comic))
 
 let stopNativeDrop: (() => void) | undefined
+let unmounted = false
 onMounted(async () => {
   await lib.load()
-  await useTranslationSettings().loadStoredCredentials().catch(() => undefined)
+  if (unmounted) return
+  await translationSettings.loadStoredCredentials().catch(() => undefined)
+  if (unmounted) return
   await translationJobs.load()
+  if (unmounted) return
   if (isTauri()) {
     const startupFiles = await invoke<string[]>('startup_files')
     if (startupFiles.length) {
@@ -34,6 +39,7 @@ onMounted(async () => {
   }
 })
 onBeforeUnmount(() => {
+  unmounted = true
   stopNativeDrop?.()
 })
 

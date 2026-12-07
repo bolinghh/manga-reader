@@ -23,72 +23,114 @@ export interface SharpenOptions {
 }
 
 /**
- * 可分离 Box 模糊: 横向一维前缀和 -> 纵向一维前缀和。
- * 用 Uint32 累加前缀(单通道单行/列累加上限 ~w*255, 远在 Uint32 范围内),
- * 窗口均值落到 Uint8ClampedArray, 避免 Float 大数组。
+ * 3-channel (RGB) cache-friendly sliding-window box blur + fused USM.
+ * Skips the unused alpha channel and eliminates 2 full-frame allocations & vertical column striding.
  */
-function boxBlur(img: Uint8ClampedArray, w: number, h: number, r: number): Uint8ClampedArray {
-  const ch = 4
-  const n = w * h
-  const tmp = new Uint8ClampedArray(n * ch)
-  const sat = new Uint32Array(w + 1)
-
-  // ---- 横向 ----
-  for (let y = 0; y < h; y++) {
-    const row = y * w
-    for (let c = 0; c < ch; c++) {
-      sat[0] = 0
-      for (let x = 0; x < w; x++) sat[x + 1] = sat[x] + img[(row + x) * ch + c]
-      for (let x = 0; x < w; x++) {
-        const x0 = Math.max(0, x - r)
-        const x1 = Math.min(w - 1, x + r)
-        const area = x1 - x0 + 1
-        tmp[(row + x) * ch + c] = (sat[x1 + 1] - sat[x0]) / area
-      }
-    }
-  }
-
-  // ---- 纵向 ----
-  const out = new Uint8ClampedArray(n * ch)
-  const satV = new Uint32Array(h + 1)
-  for (let x = 0; x < w; x++) {
-    for (let c = 0; c < ch; c++) {
-      satV[0] = 0
-      for (let y = 0; y < h; y++) satV[y + 1] = satV[y] + tmp[(y * w + x) * ch + c]
-      for (let y = 0; y < h; y++) {
-        const y0 = Math.max(0, y - r)
-        const y1 = Math.min(h - 1, y + r)
-        const area = y1 - y0 + 1
-        out[(y * w + x) * ch + c] = (satV[y1 + 1] - satV[y0]) / area
-      }
-    }
-  }
-  return out
-}
-
-/** 对 ImageData 原位做带阈值 USM, 返回新的 ImageData */
 export function unsharpMask(data: ImageData, opts: SharpenOptions): ImageData {
   const { width: w, height: h, data: px } = data
+  if (w <= 0 || h <= 0) return new ImageData(new Uint8ClampedArray(px.length), w, h)
   const r = Math.max(1, Math.round(opts.radius))
-  const blur = boxBlur(px, w, h, r)
-  const out = new Uint8ClampedArray(px.length)
   const T = Math.max(0, opts.threshold)
   const S = Math.max(0, opts.strength)
-  for (let i = 0; i < px.length; i += 4) {
-    const a = px[i + 3]
-    if (a === 0) {
-      out[i] = px[i]
-      out[i + 1] = px[i + 1]
-      out[i + 2] = px[i + 2]
-      out[i + 3] = 0
-      continue
+  const stride = w * 4
+  // Horizontal box blur stored as packed RGB (3 bytes/px -> 25% smaller L2/L3 footprint)
+  const tmpR = new Uint8Array(w * h)
+  const tmpG = new Uint8Array(w * h)
+  const tmpB = new Uint8Array(w * h)
+
+  for (let y = 0; y < h; y++) {
+    const rowRgba = y * stride
+    const rowOut = y * w
+    let sumR = 0, sumG = 0, sumB = 0
+    const initEnd = Math.min(w - 1, r)
+    for (let x = 0; x <= initEnd; x++) {
+      const p = rowRgba + x * 4
+      sumR += px[p]!
+      sumG += px[p + 1]!
+      sumB += px[p + 2]!
     }
-    for (let c = 0; c < 3; c++) {
-      const diff = px[i + c] - blur[i + c]
-      // 阈值门控: 仅强边缘参与锐化
-      out[i + c] = Math.abs(diff) > T ? px[i + c] + diff * S : px[i + c]
+    for (let x = 0; x < w; x++) {
+      const x0 = x - r
+      const x1 = x + r
+      if (x0 > 0) {
+        const pOut = rowRgba + (x0 - 1) * 4
+        sumR -= px[pOut]!
+        sumG -= px[pOut + 1]!
+        sumB -= px[pOut + 2]!
+      }
+      if (x > 0 && x1 < w) {
+        const pIn = rowRgba + x1 * 4
+        sumR += px[pIn]!
+        sumG += px[pIn + 1]!
+        sumB += px[pIn + 2]!
+      }
+      const win = (Math.min(w - 1, x1) - Math.max(0, x0) + 1)
+      const inv = 1 / win
+      const dst = rowOut + x
+      tmpR[dst] = (sumR * inv) | 0
+      tmpG[dst] = (sumG * inv) | 0
+      tmpB[dst] = (sumB * inv) | 0
     }
-    out[i + 3] = a
+  }
+
+  // Vertical sliding-window pass in row-major order + fused USM output
+  const out = new Uint8ClampedArray(px.length)
+  const colR = new Int32Array(w)
+  const colG = new Int32Array(w)
+  const colB = new Int32Array(w)
+  const initRows = Math.min(h - 1, r)
+  for (let y = 0; y <= initRows; y++) {
+    const base = y * w
+    for (let x = 0; x < w; x++) {
+      colR[x] += tmpR[base + x]!
+      colG[x] += tmpG[base + x]!
+      colB[x] += tmpB[base + x]!
+    }
+  }
+
+  for (let y = 0; y < h; y++) {
+    const y0 = y - r
+    const y1 = y + r
+    if (y0 > 0) {
+      const baseOut = (y0 - 1) * w
+      for (let x = 0; x < w; x++) {
+        colR[x] -= tmpR[baseOut + x]!
+        colG[x] -= tmpG[baseOut + x]!
+        colB[x] -= tmpB[baseOut + x]!
+      }
+    }
+    if (y > 0 && y1 < h) {
+      const baseIn = y1 * w
+      for (let x = 0; x < w; x++) {
+        colR[x] += tmpR[baseIn + x]!
+        colG[x] += tmpG[baseIn + x]!
+        colB[x] += tmpB[baseIn + x]!
+      }
+    }
+    const win = Math.min(h - 1, y1) - Math.max(0, y0) + 1
+    const inv = 1 / win
+    const rowRgba = y * stride
+    for (let x = 0; x < w; x++) {
+      const p = rowRgba + x * 4
+      const a = px[p + 3]!
+      if (a === 0) {
+        out[p] = px[p]!
+        out[p + 1] = px[p + 1]!
+        out[p + 2] = px[p + 2]!
+        out[p + 3] = 0
+        continue
+      }
+      const r0 = px[p]!
+      const g0 = px[p + 1]!
+      const b0 = px[p + 2]!
+      const dr = r0 - ((colR[x]! * inv) | 0)
+      const dg = g0 - ((colG[x]! * inv) | 0)
+      const db = b0 - ((colB[x]! * inv) | 0)
+      out[p] = (dr > T || dr < -T) ? r0 + dr * S : r0
+      out[p + 1] = (dg > T || dg < -T) ? g0 + dg * S : g0
+      out[p + 2] = (db > T || db < -T) ? b0 + db * S : b0
+      out[p + 3] = a
+    }
   }
   return new ImageData(out, w, h)
 }

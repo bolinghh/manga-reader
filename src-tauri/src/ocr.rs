@@ -46,9 +46,14 @@ fn start_process(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
     *running = Some((command.spawn().map_err(|_| "无法启动 OCR，请检查运行组件或重新安装应用。")?, port));
     Ok(())
 }
+fn start_gate() -> &'static tokio::sync::Mutex<()> {
+    static GATE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
 #[tauri::command]
 pub async fn start_local_ocr(app: tauri::AppHandle, endpoint: String) -> Result<(), String> {
     let port = local_port(&endpoint)?;
+    let _gate = start_gate().lock().await;
     let client = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(2)).build().map_err(|_| "无法检测 OCR 服务。")?;
     let url = format!("http://127.0.0.1:{port}/health");
     // Reuse a compatible manually started service without taking ownership of it.
@@ -61,7 +66,7 @@ pub async fn start_local_ocr(app: tauri::AppHandle, endpoint: String) -> Result<
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     while tokio::time::Instant::now() < deadline {
         if let Ok(response) = client.get(&url).send().await {
-            if let Ok(value) = response.json::<serde_json::Value>().await { if value["ok"] == true && value["protocolVersion"].as_u64().unwrap_or(0) >= 2 { return Ok(()) } }
+            if let Ok(value) = response.json::<serde_json::Value>().await { if value["ok"] == true && value["protocolVersion"].as_u64().unwrap_or(0) >= 2 && value["typesettingGeometry"] == true { return Ok(()) } }
         }
         {
             let mut running = child().lock().map_err(|_| "无法检查 OCR 进程。")?;
@@ -69,6 +74,7 @@ pub async fn start_local_ocr(app: tauri::AppHandle, endpoint: String) -> Result<
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+    stop_owned_ocr();
     Err("OCR 启动超时，请稍后重试。".into())
 }
 pub fn stop_owned_ocr() { if let Ok(mut value) = child().lock() { if let Some((mut process, _port)) = value.take() { let _ = process.kill(); let _ = process.wait(); } } }

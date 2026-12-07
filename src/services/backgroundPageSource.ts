@@ -5,18 +5,16 @@ import { readerFileBlob } from './readerFiles'
 import { autoCropFileToUrl } from '../utils/autoCrop'
 import { encodeTranslationFrame, frameFromBlob, throwIfAborted } from '../utils/translationImage'
 
-export { readerFileBlob } from './readerFiles'
 /** Owns its source session independently from the visible reader. */
 export function backgroundPageSource(comic: Comic, files: ReaderFile[]) {
   let pdf: any = null, pdfTask: any = null, renderTask: any = null, closed = false
   async function ensurePDF(signal: AbortSignal) {
       if (!pdf) {
-        const pdfjs = await import('pdfjs-dist')
-        pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
+        const { openPdfLoadingTask } = await import('./pdfDocument')
         const source = files[0]!
         const input = source.kind === 'native-resource' ? { url: source.documentUrl || source.url } : { data: await (await readerFileBlob(source, signal)).arrayBuffer() }
         throwIfAborted(signal)
-        pdfTask = pdfjs.getDocument({ ...input, wasmUrl: import.meta.env.BASE_URL + 'pdfjs/wasm/', cMapUrl: import.meta.env.BASE_URL + 'pdfjs/cmaps/', cMapPacked: true })
+        pdfTask = openPdfLoadingTask(input)
         const abort = () => { void pdfTask.destroy() }
         signal.addEventListener('abort', abort, { once: true })
         try { pdf = await pdfTask.promise; throwIfAborted(signal) } finally { signal.removeEventListener('abort', abort) }

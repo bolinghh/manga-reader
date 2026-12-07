@@ -1,7 +1,9 @@
 import type { TranslationBlock, TranslationPoint, TranslationRect, TypesettingGeometry } from '../types/translation'
+import { normalizeRect } from '../utils/translationImage'
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i
 const PATCH_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
 
 function validColor(value: unknown): string | undefined {
   return typeof value === 'string' && HEX_COLOR.test(value) ? value.toLowerCase() : undefined
@@ -19,15 +21,26 @@ export function mergeTypesettingGeometry(old: TranslationBlock[], fresh: Transla
   })
 }
 
-export function parseTypesettingGeometry(raw: unknown, area: TranslationRect): TypesettingGeometry | undefined {
+export function parseTypesettingGeometry(raw: unknown, rawArea: TranslationRect): TypesettingGeometry | undefined {
   if (!raw || typeof raw !== 'object') return undefined
+  const area = normalizeRect(rawArea)
   const value = raw as Record<string, any>
   if (value.safe !== true) return { safe: false, reason: typeof value.reason === 'string' ? value.reason.slice(0, 200) : '需要手动调整区域' }
+  const mapPoint = (px: number, py: number): TranslationPoint => ({
+    x: clamp01(area.x + px / 1000 * area.width),
+    y: clamp01(area.y + py / 1000 * area.height),
+  })
+  const mapBox = (l: number, t: number, r: number, b: number): TranslationRect => normalizeRect({
+    x: area.x + l / 1000 * area.width,
+    y: area.y + t / 1000 * area.height,
+    width: (r - l) / 1000 * area.width,
+    height: (b - t) / 1000 * area.height,
+  })
   const polygon = (points: unknown): TranslationPoint[] => {
     if (!Array.isArray(points) || points.length < 3 || points.length > 256) throw new Error()
     return points.map(p => {
       if (!Array.isArray(p) || p.length !== 2 || !p.every(n => Number.isFinite(n) && n >= 0 && n <= 1000)) throw new Error()
-      return { x: area.x + p[0] / 1000 * area.width, y: area.y + p[1] / 1000 * area.height }
+      return mapPoint(p[0], p[1])
     })
   }
   try {
@@ -51,12 +64,7 @@ export function parseTypesettingGeometry(raw: unknown, area: TranslationRect): T
         return { safe: false, reason: '背景修复数据无效，请重新识别或手动调整' }
       }
       inpaintPatch = value.inpaintPatch
-      patchRect = {
-        x: area.x + pl / 1000 * area.width,
-        y: area.y + pt / 1000 * area.height,
-        width: (pr - pl) / 1000 * area.width,
-        height: (pb - pt) / 1000 * area.height,
-      }
+      patchRect = mapBox(pl, pt, pr, pb)
     }
 
     const direction = value.direction === 'v' ? 'v' : value.direction === 'h' ? 'h' : undefined
@@ -66,7 +74,7 @@ export function parseTypesettingGeometry(raw: unknown, area: TranslationRect): T
       safe: true,
       textPolygons: value.textPolygons.map(polygon),
       bubblePolygon: polygon(value.bubblePolygon),
-      layoutRect: { x: area.x + l / 1000 * area.width, y: area.y + t / 1000 * area.height, width: (r - l) / 1000 * area.width, height: (b - t) / 1000 * area.height },
+      layoutRect: mapBox(l, t, r, b),
       padding: Math.min(.005, Math.max(0, Number(value.padding) || 0) / 1000 * Math.min(area.width, area.height)),
       bgColor: validColor(value.bgColor),
       fgColor: validColor(value.fgColor),

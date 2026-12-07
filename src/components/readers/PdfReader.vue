@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { readerFileBlob } from '../../services/readerFiles'
+import { openPdfLoadingTask } from '../../services/pdfDocument'
 import { renderPdfBitmap } from '../../services/pdfBitmapRenderer'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import * as pdfjsLib from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { Comic, ReaderFile, ReaderUiState } from '../../types'
-import { useLibrary } from '../../stores/library'
+import { useReaderCore } from '../../composables/useReaderCore'
 import { useReadingSettings } from '../../stores/settings'
 import { sharpenImageData } from '../../utils/sharpen'
 import { FenwickTree } from '../../utils/readerState'
@@ -13,8 +12,6 @@ import Icon from '../Icon.vue'
 import TranslationLayer from '../TranslationLayer.vue'
 import type { TranslationActivation, TranslationLayerState, TranslationRect, TranslationSelection } from '../../types/translation'
 import { encodeTranslationFrame, throwIfAborted } from '../../utils/translationImage'
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 
 const settings = useReadingSettings()
 
@@ -26,7 +23,19 @@ const emit = defineEmits<{
   (e: 'translation-region', value: TranslationSelection): void
   (e: 'translation-typeset-move', value: { pageIndex: number; blockId: string; layoutRect: TranslationRect }): void
 }>()
-const lib = useLibrary()
+const {
+  lib, idx, currentIndex, readMode, mode, dir, fit, rotation, spreadOffset,
+  scale, tx, ty, dragging,
+  alignDoubleBase: alignDouble, emitProgress: emitCoreProgress, resetZoom, setDir, cycleFit: coreCycleFit,
+  onDown, onMove, onUp, onTouchStart, onTouchMove, onTouchEnd,
+} = useReaderCore({
+  comic: () => props.comic,
+  initialPage: () => props.initialPage,
+  onProgress: (p) => emit('progress', p),
+  onUiState: (state) => emit('ui-state', state),
+  onSwipeNext: () => next(),
+  onSwipePrev: () => prev(),
+})
 
 const root = ref<HTMLDivElement>()
 const wrap = ref<HTMLDivElement>()
@@ -36,36 +45,13 @@ const displayedPages = reactive(new Map<number, number>())
 watch([canvasL, canvasR], (canvases, previous) => {
   canvases.forEach((canvas, slot) => { if (canvas !== previous[slot]) displayedPages.delete(slot) })
 })
-// 离屏缓冲 canvas: 先把整页渲染到离屏, 完成后再一次性拷到可见 canvas。
-// 这样翻页时旧页始终可见, 直到新页渲染完毕瞬间整页替换, 杜绝"清屏闪白 / 渐进绘制"的闪烁。
 const webtoonEl = ref<HTMLElement | null>(null)
 const total = ref(0)
-// 初始页: 从书签进入时携带 initialPage, 否则用上次阅读进度 lastPosition(total 在 loadPdf 时才确定, 此处暂不钳制)
-const startIndex = props.initialPage && props.initialPage >= 1 ? Math.max(0, props.initialPage - 1) : (props.comic.lastPosition || 1) - 1
-const idx = ref(Math.max(0, startIndex))
-const readMode = ref<'page' | 'webtoon'>(props.comic.readMode ?? 'page')
-const mode = ref<'single' | 'double'>(props.comic.pageMode ?? 'single')
-const dir = ref<'ltr' | 'rtl'>(props.comic.pageDir ?? 'rtl')
-// 适应模式(翻页): 宽度(默认) / 高度 / 原大
-const fit = ref<'width' | 'height' | 'actual'>(props.comic.fit ?? 'width')
-const rotation = computed(() => props.comic.rotation || 0)
-const spreadOffset = computed(() => props.comic.spreadOffset || 0)
-function alignDouble(index: number) {
-  if (spreadOffset.value === 1) return index <= 0 ? 0 : Math.floor((index - 1) / 2) * 2 + 1
-  return Math.floor(index / 2) * 2
-}
-const FIT_ORDER = ['width', 'height', 'actual'] as const
-function cycleFit() {
-  const i = FIT_ORDER.indexOf(fit.value)
-  fit.value = FIT_ORDER[(i + 1) % FIT_ORDER.length]
-  lib.setFitMode(props.comic.id, fit.value)
-  clearPageCache() // 适应模式变化 -> 缓存的位图尺寸失效
+const emitProgress = () => emitCoreProgress(total.value)
+const cycleFit = () => coreCycleFit(() => {
+  clearPageCache()
   if (readMode.value !== 'webtoon') renderSpreadFade()
-}
-const currentIndex = ref(idx.value) // 当前页(进度); page 模式=idx, webtoon 由滚动推导
-const scale = ref(1)
-const tx = ref(0)
-const ty = ref(0)
+})
 const loading = ref(true)
 const error = ref('')
 let doc: any = null
@@ -166,13 +152,6 @@ function updateRenderWindow(center: number) {
   renderLo.value = Math.max(0, center - radius)
   renderHi.value = Math.min(t - 1, center + radius)
 }
-const dragging = ref(false)
-let sx = 0
-let sy = 0
-let stx = 0
-let sty = 0
-let sType = ''
-// 翻页模式: 防止 resize/调速时竞态渲染
 let spreadToken = 0
 let spreadAbort = new AbortController()
 let prefetchAbort = new AbortController()
@@ -219,12 +198,6 @@ function clearPageCache() {
   pageCache.clear()
 }
 
-const position = computed(() => currentIndex.value + 1)
-
-function emitProgress() {
-  emit('progress', { position: position.value, total: total.value })
-}
-
 function setPageRef(i: number, el: any) {
   pageRefs.value[i] = el ? (el as HTMLCanvasElement) : null
 }
@@ -235,16 +208,7 @@ async function loadPdf() {
     const sourceInput = source.kind === 'native-resource'
       ? { url: source.documentUrl || source.url }
       : { data: await (await readerFileBlob(source)).arrayBuffer() }
-    // wasmUrl / cMapUrl 指向随构建发布的 pdfjs 解码资源(public_root/pdfjs/)。
-    // 关键: 漫画 PDF 常用 JBIG2 压缩, pdfjs 默认不带解码器, 不提供 wasmUrl 会
-    // "JBig2 failed to initialize" 并静默丢弃图像 XObject -> 页面空白(渲染异常)。
-    const assetBase = import.meta.env.BASE_URL
-    doc = await pdfjsLib.getDocument({
-      ...sourceInput,
-      wasmUrl: assetBase + 'pdfjs/wasm/',
-      cMapUrl: assetBase + 'pdfjs/cmaps/',
-      cMapPacked: true,
-    }).promise
+    doc = await openPdfLoadingTask(sourceInput).promise
     total.value = doc.numPages
     resetHeightIndex(doc.numPages)
     // 初始页优先用书签携带的 initialPage, 否则用上次阅读进度 lastPosition
@@ -502,11 +466,6 @@ function goTo(n: number) {
     emitProgress()
   }
 }
-function resetZoom() {
-  scale.value = 1
-  tx.value = 0
-  ty.value = 0
-}
 function zoom(d: number) {
   scale.value = Math.min(4, Math.max(0.4, Math.round((scale.value + d) * 10) / 10))
   if (readMode.value === 'webtoon') {
@@ -551,82 +510,6 @@ function setMode(target: 'single' | 'double') {
   clearPageCache() // 单/双页切换 -> 每页视口尺寸变化, 缓存失效
   renderSpreadFade()
   emitProgress()
-}
-function setDir(target: 'ltr' | 'rtl') {
-  if (dir.value === target) return
-  dir.value = target
-  lib.setPageDir(props.comic.id, dir.value)
-}
-
-// ---- pan (paged, zoomed) + 滑动手势 (仅触屏/笔) ----
-function onDown(e: PointerEvent) {
-  if (pinchActive) return
-  sx = e.clientX
-  sy = e.clientY
-  stx = tx.value
-  sty = ty.value
-  sType = e.pointerType
-  if (scale.value > 1) {
-    dragging.value = true
-    ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
-  }
-}
-function onMove(e: PointerEvent) {
-  if (!dragging.value || pinchActive) return
-  tx.value = stx + e.clientX - sx
-  ty.value = sty + e.clientY - sy
-}
-function onUp(e?: PointerEvent) {
-  if (dragging.value) {
-    dragging.value = false
-    return
-  }
-  if (!e) return
-  // 仅触屏/笔设备允许横向滑动翻页; 鼠标拖拽一律不触发, 避免桌面端误触翻页
-  if (sType !== 'touch' && sType !== 'pen') return
-  // 翻页模式滑动手势: 水平位移超阈值且明显大于垂直 -> 翻页(左滑下一页, 右滑上一页)
-  const dx = e.clientX - sx
-  const dy = e.clientY - sy
-  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-    if (dx < 0) next()
-    else prev()
-  }
-}
-
-// ---- 双指缩放 (触屏捏合, 翻页模式) ----
-let pinchDist = 0
-let pinchActive = false
-const clampScale = (v: number) => Math.min(4, Math.max(0.4, v))
-function pinchSpan(touches: TouchList) {
-  const a = touches[0]
-  const b = touches[1]
-  return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
-}
-function onTouchStart(e: TouchEvent) {
-  if (e.touches.length === 2) {
-    pinchDist = pinchSpan(e.touches)
-    pinchActive = true
-  }
-}
-function onTouchMove(e: TouchEvent) {
-  // 滚动模式交给原生滚动(列宽重排需重渲染, 成本高), 仅翻页模式做捏合缩放
-  if (!pinchActive || readMode.value === 'webtoon' || e.touches.length !== 2 || !pinchDist) return
-  e.preventDefault()
-  const span = pinchSpan(e.touches)
-  if (!span) return
-  const factor = span / pinchDist
-  pinchDist = span
-  scale.value = clampScale(scale.value * factor)
-  if (scale.value === 1) {
-    tx.value = 0
-    ty.value = 0
-  }
-}
-function onTouchEnd(e: TouchEvent) {
-  if (e.touches.length < 2) {
-    pinchActive = false
-    pinchDist = 0
-  }
 }
 
 // ---- webtoon scroll tracking ----
@@ -790,18 +673,6 @@ watch(
       renderSpread()
     }
   },
-)
-watch(
-  [readMode, mode, dir, fit, scale],
-  () =>
-    emit('ui-state', {
-      readMode: readMode.value,
-      pageMode: mode.value,
-      pageDir: dir.value,
-      fit: fit.value,
-      zoom: scale.value,
-    }),
-  { immediate: true },
 )
 // ---- 文本搜索 (pdfjs 文本层) ----
 // Ctrl/Cmd+F 打开; 逐页抽取文本匹配, 记录命中页+摘要, 可上一个/下一个跳转。

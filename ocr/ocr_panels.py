@@ -157,15 +157,14 @@ def detect_panels(rgb):
 
     if scale < 1.0:
         inv = 1.0 / scale
-        panels = [
-            (
-                max(0, min(orig_w - 1, int(round(x1 * inv)))),
-                max(0, min(orig_h - 1, int(round(y1 * inv)))),
-                max(1, min(orig_w, int(round(x2 * inv)))),
-                max(1, min(orig_h, int(round(y2 * inv)))),
-            )
-            for x1, y1, x2, y2 in panels
-        ]
+        normalized = []
+        for x1, y1, x2, y2 in panels:
+            nx1 = max(0, min(orig_w - 1, int(round(x1 * inv))))
+            ny1 = max(0, min(orig_h - 1, int(round(y1 * inv))))
+            nx2 = max(nx1 + 1, min(orig_w, int(round(x2 * inv))))
+            ny2 = max(ny1 + 1, min(orig_h, int(round(y2 * inv))))
+            normalized.append((nx1, ny1, nx2, ny2))
+        panels = normalized
     return panels
 
 

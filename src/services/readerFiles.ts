@@ -1,6 +1,6 @@
 import { readFile } from '@tauri-apps/plugin-fs'
 import type { ReaderFile } from '../types'
-import { readBrowserPage } from './browserPageCache'
+import { readBrowserPage } from './libraryPersistence'
 import { readArchivePage } from './archiveReader'
 import { throwIfAborted } from '../utils/translationImage'
 

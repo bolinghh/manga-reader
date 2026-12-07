@@ -5,9 +5,13 @@ export function throwIfAborted(signal: AbortSignal) {
 }
 
 export function normalizeRect(rect: TranslationRect): TranslationRect {
-  const x = Math.max(0, Math.min(1, rect.x))
-  const y = Math.max(0, Math.min(1, rect.y))
-  return { x, y, width: Math.max(0, Math.min(1 - x, rect.width)), height: Math.max(0, Math.min(1 - y, rect.height)) }
+  const rx = Number.isFinite(rect.x) ? rect.x : 0
+  const ry = Number.isFinite(rect.y) ? rect.y : 0
+  const rw = Number.isFinite(rect.width) ? rect.width : 0
+  const rh = Number.isFinite(rect.height) ? rect.height : 0
+  const x = Math.max(0, Math.min(1, rx))
+  const y = Math.max(0, Math.min(1, ry))
+  return { x, y, width: Math.max(0, Math.min(1 - x, rw)), height: Math.max(0, Math.min(1 - y, rh)) }
 }
 
 // Pointer coordinates are measured in the rotated screen rectangle, then mapped

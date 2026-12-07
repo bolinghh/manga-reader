@@ -2,7 +2,7 @@ import type { Comic } from '../types'
 import type { TranslationConfig, TranslationContext, TranslationFrame, TranslationRecord, TranslationRect } from '../types/translation'
 import { getEffectiveGlossary, getRecognitionCache, getTranslationCache, glossaryFingerprint, pageFingerprint, recognitionCacheKey, saveRecognitionCache, saveTranslationCache, translationCacheKey } from './translationCache'
 import { recognizeTranslation, translateBlocks } from './translation'
-import { hashTranslationImage, throwIfAborted } from '../utils/translationImage'
+import { hashTranslationImage, normalizeRect, throwIfAborted } from '../utils/translationImage'
 import { waitWithSignal } from '../utils/taskQueue'
 const running = new Map<string, Promise<void>>()
 
@@ -69,7 +69,7 @@ async function runPage(comic: Comic, page: number, config: TranslationConfig, ca
       blocks = blocks.map(block => ({ ...block, id: `${suffix}-${block.id}` }))
     }
     if (!blocks.length && options.region) { options.notice?.('没有识别到文字，可以缩小框选区域后重试。'); return cached }
-    const region = options.region
+    const region = options.region ? normalizeRect(options.region) : undefined
     const prior = region ? (recognized?.blocks || cached?.blocks || []).filter(block => !(block.rect.x >= region.x && block.rect.y >= region.y && block.rect.x + block.rect.width <= region.x + region.width && block.rect.y + block.rect.height <= region.y + region.height)) : []
     blocks = [...prior, ...blocks]
     await safe(() => saveRecognitionCache({ key: recognitionKey, comicId: comic.id, pageIndex: page, blocks: blocks!.map(block => ({ ...block, translation: '' })), complete: region ? recognized?.complete === true || cached?.complete === true : true, updatedAt: Date.now() }), true)

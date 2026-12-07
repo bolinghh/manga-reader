@@ -86,7 +86,14 @@ describe('reader translation lifecycle', () => {
   it('persists corrected source and translates it with page context', async () => {
     const { translation } = setup(); await flushPromises(); await translation.translatePage()
     await translation.correctSource(0, 'b1', 'こんばんは')
-    expect(translateBlocks).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({ source: 'こんばんは' })]), expect.anything(), expect.anything(), 'b1')
+    expect(translateBlocks).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ source: 'こんばんは' })]),
+      expect.anything(),
+      expect.anything(),
+      'b1',
+      undefined,
+      undefined,
+    )
     const record = await getTranslationCache(translation.records.value[0].key)
     expect(record?.blocks[0].source).toBe('こんばんは')
   })

@@ -32,7 +32,8 @@ export function useTranslation(comic: () => Comic, reader: Ref<ReaderController 
   const prefetching = ref(false), prefetchPage = ref<number | null>(null)
   const currentPage = computed(() => Math.max(0, Math.floor(position.value) - 1))
   const config = computed<TranslationConfig>(() => ({ provider: settings.provider, ocrEndpoint: settings.ocrEndpoint, ocrDetector: settings.ocrDetector, ocrInpainter: settings.ocrInpainter, ocrExecutionProvider: settings.ocrExecutionProvider, endpoint: settings.provider === 'indextranslate' ? settings.indexEndpoint : settings.endpoint, model: settings.provider === 'indextranslate' ? settings.indexModel : settings.model, apiKey: settings.provider === 'indextranslate' ? settings.indexApiKey : settings.apiKey, jsonMode: settings.jsonMode, secretId: settings.secretId, region: settings.region, email: settings.email, sourceLanguage: sourceLanguage.value, targetLanguage: targetLanguage.value, readingDirection: direction() }))
-  const layer = computed<TranslationLayerState>(() => ({ enabled: enabled.value, selecting: selecting.value, displayMode: displayMode.value, peekingOriginal: peekingOriginal.value, editingTypeset: editingTypeset.value, defaultFontFamily: settings.defaultTypesetFont, edits: edits.value, targetLanguage: targetLanguage.value, pages: Object.fromEntries(Object.entries(records.value).map(([key, record]) => [key, record.blocks])), activeId: active.value ? `${active.value.pageIndex}:${active.value.block.id}` : null }))
+  const layerPages = computed(() => Object.fromEntries(Object.entries(records.value).map(([key, record]) => [key, record.blocks])))
+  const layer = computed<TranslationLayerState>(() => ({ enabled: enabled.value, selecting: selecting.value, displayMode: displayMode.value, peekingOriginal: peekingOriginal.value, editingTypeset: editingTypeset.value, defaultFontFamily: settings.defaultTypesetFont, edits: edits.value, targetLanguage: targetLanguage.value, pages: layerPages.value, activeId: active.value ? `${active.value.pageIndex}:${active.value.block.id}` : null }))
   const currentRecord = computed(() => records.value[currentPage.value])
   const visibleRecords = computed(() => (reader.value?.visiblePages() || [currentPage.value]).map((index) => records.value[index]).filter((record): record is TranslationRecord => !!record))
   let request: AbortController | null = null
@@ -46,19 +47,30 @@ export function useTranslation(comic: () => Comic, reader: Ref<ReaderController 
   let pendingRetry: (() => Promise<void>) | null = null
 
   async function refreshGlossaryState() {
+    const targetId = comic().id
     const entries = await getEffectiveGlossary(comic()).catch(() => [])
-    if (disposed) return
+    if (disposed || comic().id !== targetId) return
     glossaryCount.value = entries.length
     glossaryHash.value = glossaryFingerprint(entries)
   }
+  async function loadLanguages() {
+    const targetId = comic().id
+    languagesLoaded = false
+    try {
+      const saved = await getBookLanguages(targetId)
+      if (disposed || comic().id !== targetId) return
+      if (saved) { sourceLanguage.value = saved.sourceLanguage; targetLanguage.value = saved.targetLanguage }
+    } catch {
+      if (!disposed) notice.value = '无法读取语言设置，本次使用默认语言。'
+    } finally {
+      if (!disposed && comic().id === targetId) languagesLoaded = true
+    }
+  }
   void refreshGlossaryState()
+  void loadLanguages()
   const onGlossaryChange = () => { void refreshGlossaryState().then(() => readVisibleCache()) }
   translationCacheEvents.addEventListener('glossary', onGlossaryChange)
 
-  void getBookLanguages(comic().id).then((saved) => {
-    if (disposed) return
-    if (saved) { sourceLanguage.value = saved.sourceLanguage; targetLanguage.value = saved.targetLanguage }
-  }).catch(() => { notice.value = '无法读取语言设置，本次使用默认语言。' }).finally(() => { languagesLoaded = true })
   watch([sourceLanguage, targetLanguage], () => {
     if (languagesLoaded) void saveBookLanguages({ comicId: comic().id, sourceLanguage: sourceLanguage.value, targetLanguage: targetLanguage.value }).catch(() => { notice.value = '语言设置未能保存。' })
   })
@@ -196,8 +208,8 @@ export function useTranslation(comic: () => Comic, reader: Ref<ReaderController 
     try {
       if (!reader.value) throw new Error('页面尚未就绪，请稍后重试。')
       const record = await translatePageTask(comic(), pageIndex, snapshot, reader.value.capturePage.bind(reader.value), signal, { force, region, phase: value => { if (request === control) phase.value = value }, notice: value => { if (request === control) notice.value = value } })
-      if (record) await persist(record, signal)
       throwIfAborted(signal)
+      if (record) records.value = { ...records.value, [record.pageIndex]: record }
       if (currentPage.value === pageIndex) sidebarOpen.value = true
       if (settings.prefetchNext) schedulePrefetch()
     } catch (cause) {
@@ -299,11 +311,18 @@ export function useTranslation(comic: () => Comic, reader: Ref<ReaderController 
     if (enabled.value) { toggle(); return true }
     return false
   }
-  watch([currentPage, () => JSON.stringify([settings.provider, settings.ocrEndpoint, settings.ocrDetector, settings.ocrInpainter, settings.ocrExecutionProvider, settings.endpoint, settings.model, settings.region, sourceLanguage.value, targetLanguage.value, direction(), comic().autoCrop, glossaryHash.value])], (now, old) => {
+  watch([() => comic().id, currentPage, () => JSON.stringify([settings.provider, settings.ocrEndpoint, settings.ocrDetector, settings.ocrInpainter, settings.ocrExecutionProvider, settings.endpoint, settings.model, settings.region, sourceLanguage.value, targetLanguage.value, direction(), comic().autoCrop, glossaryHash.value])], (now, old) => {
     cancel(); cacheRead?.abort(); active.value = null; selecting.value = false; error.value = ''; notice.value = ''; pendingRetry = null
-    if (old && now[1] !== old[1]) { records.value = {}; edits.value = {}; autoAttempted.clear() }
-    else records.value = Object.fromEntries(Object.entries(records.value).filter(([index]) => Math.abs(Number(index) - currentPage.value) <= 3))
-    edits.value = Object.fromEntries(Object.entries(edits.value).filter(([index]) => Math.abs(Number(index) - currentPage.value) <= 3))
+    if (old && now[0] !== old[0]) {
+      records.value = {}; edits.value = {}; autoAttempted.clear()
+      void refreshGlossaryState()
+      void loadLanguages()
+    } else if (old && now[2] !== old[2]) {
+      records.value = {}; edits.value = {}; autoAttempted.clear()
+    } else {
+      records.value = Object.fromEntries(Object.entries(records.value).filter(([index]) => Math.abs(Number(index) - currentPage.value) <= 3))
+      edits.value = Object.fromEntries(Object.entries(edits.value).filter(([index]) => Math.abs(Number(index) - currentPage.value) <= 3))
+    }
     void readVisibleCache()
   })
   watch(() => [settings.autoTranslate, settings.prefetchNext], () => {

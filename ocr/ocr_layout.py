@@ -19,7 +19,8 @@ def height(line):
 
 def overlap(a, b, axis):
     start, end = ("left", "right") if axis == "x" else ("top", "bottom")
-    return max(0, min(a[end], b[end]) - max(a[start], b[start])) / min(a[end] - a[start], b[end] - b[start])
+    denom = max(1e-6, min(a[end] - a[start], b[end] - b[start]))
+    return max(0.0, min(a[end], b[end]) - max(a[start], b[start])) / denom
 
 
 def clusters(lines, axis):
@@ -109,7 +110,8 @@ def neighboring(a, b, white_mask, dark_mask=None):
         return a["bubble"] == b["bubble"]
     if max(a["fontSize"], b["fontSize"]) / max(1.0, min(a["fontSize"], b["fontSize"])) > 2.2:
         return False
-    if abs(a["angle"] - b["angle"]) > 25.0:
+    angle_diff = abs(a["angle"] - b["angle"])
+    if min(angle_diff, 90.0 - angle_diff) > 25.0:
         return False
     mask = white_mask
     if dark_mask is not None and (a["bubbleKind"] == "dark" or b["bubbleKind"] == "dark" or (
@@ -150,6 +152,17 @@ def _rect_distance(a, b):
     xgap = max(0.0, max(a["left"], b["left"]) - min(a["right"], b["right"]))
     ygap = max(0.0, max(a["top"], b["top"]) - min(a["bottom"], b["bottom"]))
     return math.hypot(xgap, ygap)
+
+
+def a_b_too_far(a, b):
+    if a["bubble"] and b["bubble"]:
+        return a["bubble"] != b["bubble"]
+    limit = max(min(width(a), width(b)) * 1.6, min(height(a), height(b)) * 1.6) + 2.0
+    if max(a["left"], b["left"]) - min(a["right"], b["right"]) > limit:
+        return True
+    if max(a["top"], b["top"]) - min(a["bottom"], b["bottom"]) > limit:
+        return True
+    return False
 
 
 def split_unbounded_group(group):
@@ -255,15 +268,25 @@ def result_blocks(result, image, direction, language=None, raw_mask=None, inpain
         return []
     if raw_mask is None:
         raw_mask = getattr(result, "raw_mask", None)
-    page_width, page_height = image.size
-    rgb = np.asarray(image)
-    raw_white = (np.min(rgb, axis=2) >= 210).astype("uint8")
+    if isinstance(image, np.ndarray):
+        rgb = image
+        page_height, page_width = rgb.shape[:2]
+    else:
+        page_width, page_height = image.size
+        rgb = np.asarray(image)
+    if page_width < 1 or page_height < 1:
+        return []
+    ch_r, ch_g, ch_b = cv2.split(rgb)
+    min_ch = cv2.min(cv2.min(ch_r, ch_g), ch_b)
+    max_ch = cv2.max(cv2.max(ch_r, ch_g), ch_b)
+    _, raw_white = cv2.threshold(min_ch, 209, 1, cv2.THRESH_BINARY)
     # Seal tiny white gaps in outlines caused by JPEG noise and anti-aliasing.
-    white_mask = cv2.morphologyEx(raw_white, cv2.MORPH_OPEN, np.ones((3, 3), dtype="uint8"))
+    kernel3 = np.ones((3, 3), dtype=np.uint8)
+    white_mask = cv2.morphologyEx(raw_white, cv2.MORPH_OPEN, kernel3)
     _, white_labels, white_stats, _ = cv2.connectedComponentsWithStats(white_mask, connectivity=8)
 
-    raw_dark = (np.max(rgb, axis=2) <= 50).astype("uint8")
-    dark_mask = cv2.morphologyEx(raw_dark, cv2.MORPH_OPEN, np.ones((3, 3), dtype="uint8"))
+    _, raw_dark = cv2.threshold(max_ch, 50, 1, cv2.THRESH_BINARY_INV)
+    dark_mask = cv2.morphologyEx(raw_dark, cv2.MORPH_OPEN, kernel3)
     _, dark_labels, dark_stats, _ = cv2.connectedComponentsWithStats(dark_mask, connectivity=8)
 
     lines = []
@@ -314,7 +337,12 @@ def result_blocks(result, image, direction, language=None, raw_mask=None, inpain
 
     for index, line in enumerate(lines):
         for other in range(index):
-            if neighboring(line, lines[other], white_mask, dark_mask):
+            if find(index) == find(other):
+                continue
+            other_line = lines[other]
+            if a_b_too_far(line, other_line):
+                continue
+            if neighboring(line, other_line, white_mask, dark_mask):
                 left_idx, right_idx = find(index), find(other)
                 if bubble_ids[left_idx] and bubble_ids[right_idx] and bubble_ids[left_idx] != bubble_ids[right_idx]:
                     continue
@@ -339,22 +367,23 @@ def result_blocks(result, image, direction, language=None, raw_mask=None, inpain
         source = join_dialogue(group, language)
         if len(source) > 4000:
             raise ValueError("Too much text in a bubble; select a smaller region")
-        block_angle = float(statistics.median(line["angle"] for line in group))
+        rad_angles = [math.radians(line["angle"] * 4.0) for line in group]
+        block_angle = math.degrees(math.atan2(sum(math.sin(r) for r in rad_angles), sum(math.cos(r) for r in rad_angles))) / 4.0
         if abs(block_angle) < 3.0:
             block_angle = 0.0
+        bx1 = max(0, min(999, math.floor(min(line["left"] for line in group) / page_width * 1000)))
+        by1 = max(0, min(999, math.floor(min(line["top"] for line in group) / page_height * 1000)))
+        bx2 = max(bx1 + 1, min(1000, math.ceil(max(line["right"] for line in group) / page_width * 1000)))
+        by2 = max(by1 + 1, min(1000, math.ceil(max(line["bottom"] for line in group) / page_height * 1000)))
         blocks.append({
             "source": source,
-            "box": [
-                max(0, math.floor(min(line["left"] for line in group) / page_width * 1000)),
-                max(0, math.floor(min(line["top"] for line in group) / page_height * 1000)),
-                min(1000, math.ceil(max(line["right"] for line in group) / page_width * 1000)),
-                min(1000, math.ceil(max(line["bottom"] for line in group) / page_height * 1000)),
-            ],
+            "box": [bx1, by1, bx2, by2],
             "uncertain": any(line["score"] < .8 for line in group),
             "typesetting": bubble_geometry(
                 group, rgb, white_labels, dark_labels=dark_labels,
                 vertical=vertical, angle=block_angle, patch_budget=patch_budget,
                 raw_mask=raw_mask, inpainter=inpainter, execution_provider=execution_provider,
+                white_stats=white_stats, dark_stats=dark_stats,
             ),
         })
     blocks = sort_blocks_by_panels(blocks, rgb, direction)

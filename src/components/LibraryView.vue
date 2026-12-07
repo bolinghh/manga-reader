@@ -41,7 +41,15 @@ const restoreInput = ref<HTMLInputElement>()
 const dragActive = ref(false)
 const healthOpen = ref(false)
 const cacheStats = ref<NativeCacheStats>({ bytes: 0, files: 0, limitBytes: 0 })
-const watchedRoots = ref<string[]>(JSON.parse(localStorage.getItem('mangareader.watchedRoots') || '[]'))
+function loadWatchedRoots(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('mangareader.watchedRoots') || '[]')
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string' && item.length > 0) : []
+  } catch {
+    return []
+  }
+}
+const watchedRoots = ref<string[]>(loadWatchedRoots())
 let stopSourceListener: (() => void) | undefined
 let sourceChangeTimer = 0
 const pendingSourceChanges = new Map<string, Set<string>>()
@@ -294,7 +302,8 @@ const pagedSelection = computed(() => {
 })
 const seriesPages = ref<Record<string, number>>({})
 function visibleSeriesComics(series: string, comics: Comic[]) {
-  const page = seriesPages.value[series] || 1
+  const max = Math.max(1, Math.ceil(comics.length / PAGE_SIZE))
+  const page = Math.min(max, Math.max(1, seriesPages.value[series] || 1))
   const start = (page - 1) * PAGE_SIZE
   return comics.slice(start, start + PAGE_SIZE)
 }
@@ -302,6 +311,20 @@ function setSeriesPage(series: string, page: number, count: number) {
   const max = Math.max(1, Math.ceil(count / PAGE_SIZE))
   seriesPages.value = { ...seriesPages.value, [series]: Math.min(max, Math.max(1, page)) }
 }
+watch(seriesGroups, (groups) => {
+  const next: Record<string, number> = {}
+  for (const g of groups) {
+    const saved = seriesPages.value[g.series]
+    if (saved) next[g.series] = Math.min(Math.max(1, Math.ceil(g.count / PAGE_SIZE)), Math.max(1, saved))
+  }
+  seriesPages.value = next
+})
+watch(() => lib.comics.length, () => {
+  if (!selected.value.size) return
+  const validIds = new Set(lib.comics.map(c => c.id))
+  const next = new Set([...selected.value].filter(id => validIds.has(id)))
+  if (next.size !== selected.value.size) selected.value = next
+})
 watch([() => lib.query, () => lib.activeTag, () => lib.shelfFilter, () => lib.sortMode], () => {
   catalogPage.value = 1
   seriesPages.value = {}

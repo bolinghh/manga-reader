@@ -1,17 +1,55 @@
 use serde_json::Value;
-use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::Duration};
+use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
 use tokio::sync::oneshot;
 use std::future::Future;
 
-type Requests = HashMap<String, Option<oneshot::Sender<()>>>;
-fn requests() -> &'static Mutex<Requests> {
-    static REQUESTS: OnceLock<Mutex<Requests>> = OnceLock::new();
-    REQUESTS.get_or_init(|| Mutex::new(HashMap::new()))
+const TOMBSTONE_TTL: Duration = Duration::from_secs(60);
+const MAX_TOMBSTONES: usize = 256;
+
+#[derive(Default)]
+struct RequestRegistry {
+    active: HashMap<String, oneshot::Sender<()>>,
+    cancelled: HashMap<String, Instant>,
+}
+
+impl RequestRegistry {
+    fn prune_cancelled(&mut self, now: Instant) {
+        self.cancelled.retain(|_, ts| now.saturating_duration_since(*ts) <= TOMBSTONE_TTL);
+        while self.cancelled.len() >= MAX_TOMBSTONES {
+            if let Some(oldest_key) = self.cancelled.iter().min_by_key(|(_, ts)| *ts).map(|(k, _)| k.clone()) {
+                self.cancelled.remove(&oldest_key);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+fn requests() -> &'static Mutex<RequestRegistry> {
+    static REQUESTS: OnceLock<Mutex<RequestRegistry>> = OnceLock::new();
+    REQUESTS.get_or_init(|| Mutex::new(RequestRegistry::default()))
+}
+
+fn shared_client(local: bool) -> Result<&'static reqwest::Client, String> {
+    static LOCAL: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    static REMOTE: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    let slot = if local { &LOCAL } else { &REMOTE };
+    let res = slot.get_or_init(|| {
+        let mut builder = reqwest::Client::builder()
+            .timeout(Duration::from_secs(120))
+            .connect_timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none());
+        if local {
+            builder = builder.no_proxy();
+        }
+        builder.build().map_err(|_| "无法初始化服务连接。".to_string())
+    });
+    res.as_ref().map_err(Clone::clone)
 }
 
 fn validate_endpoint(endpoint: &str) -> Result<reqwest::Url, String> {
     let url = reqwest::Url::parse(endpoint).map_err(|_| "服务地址无效。".to_string())?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1"));
+    let local = is_local_url(&url);
     if url.scheme() != "https" && !(url.scheme() == "http" && local) {
         return Err("云端服务请使用 HTTPS；本机服务可以使用 HTTP。".into());
     }
@@ -33,7 +71,7 @@ fn status_error(status: u16) -> String {
 }
 fn service_endpoint(kind: &str, endpoint: &str) -> Result<reqwest::Url, String> {
     let url = reqwest::Url::parse(endpoint).map_err(|_| "服务地址无效。".to_string())?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1"));
+    let local = is_local_url(&url);
     if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
         return Err("请使用有效的服务地址。".into());
     }
@@ -50,25 +88,12 @@ fn service_endpoint(kind: &str, endpoint: &str) -> Result<reqwest::Url, String> 
     if !valid { return Err("服务地址与接口类型不匹配；OCR 必须使用本机地址。".into()); }
     Ok(url)
 }
-fn service_client(url: &reqwest::Url, timeout: u64) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(timeout)).connect_timeout(Duration::from_secs(timeout.min(20))).redirect(reqwest::redirect::Policy::none());
-    if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1")) { builder = builder.no_proxy(); }
-    builder.build().map_err(|_| "无法初始化服务连接。".to_string())
-}
-async fn service_json(mut response: reqwest::Response, local: bool) -> Result<Value, String> {
-    if !response.status().is_success() {
-        return Err(if local { "本地 OCR 未就绪。请启动服务、检查模型下载或缩小框选范围。".into() } else { status_error(response.status().as_u16()) });
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| "读取服务结果失败，请重试。".to_string())? {
-        if bytes.len() + chunk.len() > 2_000_000 { return Err("服务结果过大，请缩小翻译范围。".into()); }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| "服务未返回有效的 JSON 响应。".into())
+fn is_local_url(url: &reqwest::Url) -> bool {
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1"))
 }
 async fn send_service(kind: String, mut endpoint: reqwest::Url, payload: String, api_key: String, extra: Value) -> Result<Value, String> {
     let body: Value = serde_json::from_str(&payload).map_err(|_| "服务请求格式无效。".to_string())?;
-    let client = service_client(&endpoint, 120)?;
+    let client = shared_client(is_local_url(&endpoint))?;
     let mut request = if kind == "mymemory" {
         let query: Vec<(&str, &str)> = ["q", "langpair", "de"].iter().filter_map(|key| body.get(key).and_then(Value::as_str).map(|value| (*key, value))).collect();
         endpoint.query_pairs_mut().extend_pairs(query);
@@ -88,14 +113,37 @@ async fn send_service(kind: String, mut endpoint: reqwest::Url, payload: String,
     }
     let local = kind == "ocr" || kind == "ocr-model";
     let response = request.send().await.map_err(|_| if local { "无法连接本地 OCR，请先启动本地 OCR 服务。".to_string() } else { "无法连接翻译服务，请检查地址和网络。".to_string() })?;
-    service_json(response, local).await
+    read_bounded_json(
+        response,
+        if local { Some("本地 OCR 未就绪。请启动服务、检查模型下载或缩小框选范围。".into()) } else { None },
+        |_| "读取服务结果失败，请重试。".to_string(),
+        "服务未返回有效的 JSON 响应。",
+    ).await
+}
+
+async fn read_bounded_json(
+    mut response: reqwest::Response,
+    local_status_err: Option<String>,
+    read_err: impl Fn(reqwest::Error) -> String,
+    json_err: &str,
+) -> Result<Value, String> {
+    if !response.status().is_success() {
+        return Err(local_status_err.unwrap_or_else(|| status_error(response.status().as_u16())));
+    }
+    // Never echo provider bodies: they may contain credentials or private image data.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(&read_err)? {
+        if bytes.len() + chunk.len() > 2_000_000 { return Err("服务返回的内容过大，请减少翻译范围。".into()); }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| json_err.into())
 }
 
 #[tauri::command]
 pub async fn local_ocr_health(endpoint: String) -> Result<Value, String> {
     let url = service_endpoint("health", &endpoint)?;
-    let response = service_client(&url, 5)?.get(url).send().await.map_err(|_| "无法连接本地 OCR。".to_string())?;
-    service_json(response, true).await
+    let response = shared_client(true)?.get(url).timeout(Duration::from_secs(5)).send().await.map_err(|_| "无法连接本地 OCR。".to_string())?;
+    read_bounded_json(response, Some("本地 OCR 未就绪。请启动服务、检查模型下载或缩小框选范围。".into()), |_| "读取服务结果失败，请重试。".to_string(), "服务未返回有效的 JSON 响应。").await
 }
 
 #[tauri::command]
@@ -107,23 +155,12 @@ pub async fn translation_service_request(request_id: String, kind: String, endpo
     run_registered(request_id, send_service(kind, url, payload, api_key, extra)).await
 }
 async fn send(endpoint: reqwest::Url, api_key: String, body: Value) -> Result<Value, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .connect_timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
-        .build().map_err(|_| "无法初始化翻译连接。".to_string())?;
+    let client = shared_client(is_local_url(&endpoint))?;
     let mut request = client.post(endpoint).json(&body);
     if !api_key.is_empty() { request = request.bearer_auth(api_key); }
     let network_error = |error: reqwest::Error| if error.is_timeout() { "翻译请求超时，请稍后重试。".to_string() } else { "无法连接翻译服务，请检查地址和网络。".to_string() };
-    let mut response = request.send().await.map_err(network_error)?;
-    if !response.status().is_success() { return Err(status_error(response.status().as_u16())); }
-    // Never echo provider bodies: they may contain credentials or private image data.
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(network_error)? {
-        if bytes.len() + chunk.len() > 2_000_000 { return Err("服务返回的内容过大，请减少翻译范围。".into()); }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| "服务未返回有效的 JSON 响应，请检查接口地址。".into())
+    let response = request.send().await.map_err(network_error)?;
+    read_bounded_json(response, None, network_error, "服务未返回有效的 JSON 响应，请检查接口地址。").await
 }
 
 #[tauri::command]
@@ -139,20 +176,26 @@ async fn run_registered<F: Future<Output = Result<Value, String>>>(request_id: S
     let (sender, receiver) = oneshot::channel();
     {
         let mut registry = requests().lock().map_err(|_| "翻译状态暂时不可用。".to_string())?;
-        if let Some(previous) = registry.remove(&request_id) {
-            if previous.is_none() { return Err("已取消".into()); }
-            registry.insert(request_id, previous);
+        let now = Instant::now();
+        registry.prune_cancelled(now);
+        if registry.cancelled.remove(&request_id).is_some() {
+            return Err("已取消".into());
+        }
+        if registry.active.contains_key(&request_id) {
             return Err("请求编号重复。".into());
         }
-        if registry.len() >= 64 { registry.retain(|_, sender| sender.is_some()); }
-        if registry.len() >= 64 { return Err("同时运行的翻译请求过多。".into()); }
-        registry.insert(request_id.clone(), Some(sender));
+        if registry.active.len() >= 64 {
+            return Err("同时运行的翻译请求过多。".into());
+        }
+        registry.active.insert(request_id.clone(), sender);
     }
     let result = tokio::select! {
         _ = receiver => Err("已取消".to_string()),
         result = operation => result,
     };
-    if let Ok(mut registry) = requests().lock() { registry.remove(&request_id); }
+    if let Ok(mut registry) = requests().lock() {
+        registry.active.remove(&request_id);
+    }
     result
 }
 
@@ -160,8 +203,13 @@ async fn run_registered<F: Future<Output = Result<Value, String>>>(request_id: S
 pub fn cancel_translation_request(request_id: String) {
     if request_id.len() > 80 { return; }
     if let Ok(mut registry) = requests().lock() {
-        if let Some(Some(sender)) = registry.remove(&request_id) { let _ = sender.send(()); }
-        else if registry.len() < 64 { registry.insert(request_id, None); }
+        let now = Instant::now();
+        registry.prune_cancelled(now);
+        if let Some(sender) = registry.active.remove(&request_id) {
+            let _ = sender.send(());
+        } else {
+            registry.cancelled.insert(request_id, now);
+        }
     }
 }
 
@@ -244,7 +292,21 @@ mod tests {
         assert!(request.starts_with("POST /v1/chat/completions HTTP/1.1"));
         assert!(request.to_ascii_lowercase().contains("authorization: bearer test-only-key"));
         assert!(request.contains("vision-model"));
-        assert!(!requests().lock().unwrap().contains_key("test-native-success"));
+        assert!(!requests().lock().unwrap().active.contains_key("test-native-success"));
+    }
+    #[tokio::test]
+    async fn tombstones_survive_more_than_64_prior_cancellations() {
+        for i in 0..80 {
+            cancel_translation_request(format!("stale-cancel-{i}"));
+        }
+        cancel_translation_request("fresh-cancel-target".into());
+        let res = translation_request(
+            "fresh-cancel-target".into(),
+            "http://127.0.0.1:1/v1/chat/completions".into(),
+            String::new(),
+            serde_json::json!({"messages":[]}),
+        ).await;
+        assert_eq!(res.unwrap_err(), "已取消");
     }
     #[tokio::test]
     async fn native_transport_does_not_expose_provider_error_body() {

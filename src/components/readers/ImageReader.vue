@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import type { Comic, ReaderFile, ReaderUiState } from '../../types'
 import { useImagePageUrls } from '../../composables/useImagePageUrls'
+import { useReaderCore } from '../../composables/useReaderCore'
 import { useReadingSettings } from '../../stores/settings'
-import { useLibrary } from '../../stores/library'
 import { sharpenFileToUrl } from '../../utils/sharpen'
 import { pagedIndexFromWebtoon, webtoonWindow, FenwickTree } from '../../utils/readerState'
 import TranslationLayer from '../TranslationLayer.vue'
@@ -22,10 +22,7 @@ const emit = defineEmits<{
 // 按需创建/回收 blob URL: 不一次性为所有图片 createObjectURL, 只在使用范围内持有,
 // 避免整本(尤其文件夹里上千张)图片 URL 与解码常驻内存。翻页=可见+邻页; 滚动=窗口±10。
 const total = props.files.length
-// 初始页: 从书签进入时携带 initialPage, 否则用上次阅读进度 lastPosition
-const startPage = props.initialPage && props.initialPage >= 1 ? Math.min(props.initialPage, total) : (props.comic.lastPosition || 1)
 type PageFrame = { index: number; url: string }
-// Decode the actual incoming DOM images before switching the complete spread.
 const pageBuffers = shallowRef<PageFrame[][]>([[], []])
 const activeBuffer = ref(0)
 const bufferImages = [new Map<number, HTMLImageElement>(), new Map<number, HTMLImageElement>()]
@@ -45,20 +42,31 @@ const pageSources = useImagePageUrls({
 })
 const { urlCache, urlFor, ensurePageUrl, releaseUrl, releaseAllUrls, flushRetiredUrls, materialize } = pageSources
 const settings = useReadingSettings()
-const lib = useLibrary()
 
 // ---- 阅读状态 ----
-const idx = ref(Math.min(Math.max(0, startPage - 1), total - 1))
-const mode = ref<'single' | 'double'>(props.comic.pageMode ?? 'single')
-const dir = ref<'ltr' | 'rtl'>(props.comic.pageDir ?? 'rtl')
-const readMode = ref<'page' | 'webtoon'>(props.comic.readMode ?? 'page')
-const currentIndex = ref(idx.value) // 当前页(用于进度 + 缩略图高亮), page 模式等于 idx, webtoon 由滚动推导
-// 适应模式(翻页): 宽度(默认, contain) / 高度 / 原大
-const fit = ref<'width' | 'height' | 'actual'>(props.comic.fit ?? 'width')
-const rotation = computed(() => props.comic.rotation || 0)
-const spreadOffset = computed(() => props.comic.spreadOffset || 0)
+const {
+  lib, idx, currentIndex, readMode, mode, dir, fit, rotation, spreadOffset,
+  scale, webtoonScale, tx, ty, dragging,
+  alignDoubleBase, emitProgress: emitCoreProgress, resetZoom, setDir, cycleFit: coreCycleFit,
+  onDown, onMove, onUp, onTouchStart, onTouchMove, onTouchEnd,
+} = useReaderCore({
+  comic: () => props.comic,
+  initialPage: () => props.initialPage,
+  onProgress: (p) => emit('progress', p),
+  onUiState: (state) => emit('ui-state', state),
+  onSwipeNext: () => next(),
+  onSwipePrev: () => prev(),
+  pinchInWebtoon: true,
+  onWebtoonPinchEnd: () => {
+    const anchor = currentIndex.value
+    nextTick(() => { syncColW(); nextTick(() => alignPageToTop(anchor, jumpGeneration)) })
+  },
+})
+idx.value = Math.min(idx.value, Math.max(0, total - 1))
+currentIndex.value = idx.value
+const emitProgress = () => emitCoreProgress(total)
+const cycleFit = () => coreCycleFit()
 // ---- 跨页大图自动合并 (opt-in, 仅双页模式) ----
-// 识别"横向宽页"(宽/高 > 阈值)并让其独占一摊, 避免被当作普通页与相邻页错配。
 const autoSpread = computed(() => props.comic.autoSpread === true)
 const WIDE_RATIO = 1.35
 const widePages = reactive(new Set<number>())
@@ -84,33 +92,17 @@ function alignDouble(index: number) {
     rebuildSpreadLayout()
     return spreadLayout[Math.min(Math.max(0, index), total - 1)] ?? index
   }
-  if (spreadOffset.value === 1) return index <= 0 ? 0 : Math.floor((index - 1) / 2) * 2 + 1
-  return Math.floor(index / 2) * 2
+  return alignDoubleBase(index)
 }
 const fitClass = computed(() => {
   if (fit.value === 'height') return 'max-h-[92vh]'
   if (fit.value === 'actual') return ''
   return 'max-h-[92vh] max-w-full' // width: contain
 })
-// #5: 滚动模式列宽缩放 —— 通过列容器 max-width 实现(布局级缩放, 滚动天然正确), 不再用 zoom/transform 叠加
-const webtoonScale = ref(1)
 const webtoonColStyle = computed(() => {
   if (readMode.value !== 'webtoon') return {}
   return { maxWidth: Math.round(1000 * webtoonScale.value) + 'px' }
 })
-const FIT_ORDER = ['width', 'height', 'actual'] as const
-function cycleFit() {
-  const i = FIT_ORDER.indexOf(fit.value)
-  fit.value = FIT_ORDER[(i + 1) % FIT_ORDER.length]
-  lib.setFitMode(props.comic.id, fit.value)
-}
-
-// ---- 翻页(paged) ----
-const scale = ref(1)
-const tx = ref(0)
-const ty = ref(0)
-const dragging = ref(false)
-const start = { x: 0, y: 0, tx: 0, ty: 0, type: '' as string }
 
 const visibleIdx = computed(() => {
   if (readMode.value === 'webtoon') return [idx.value]
@@ -130,7 +122,6 @@ const visibleIdx = computed(() => {
     ? [b, a].filter((i) => i < total)
     : [a, b].filter((i) => i < total)
 })
-const position = computed(() => currentIndex.value + 1)
 
 // ---- 轻量锐化 (canvas 带阈值 USM, 借鉴 warpsharp/MangaMeeya 的 UnsharpMask 思想) ----
 // 仅对"可见页"生成锐化结果并按索引缓存 blob URL; 切走/关闭/换参即回收, 内存有界。
@@ -215,21 +206,10 @@ function syncPageSharpen() {
   visibleIdx.value.forEach(ensureSharpened)
 }
 
-function emitProgress() {
-  emit('progress', { position: position.value, total })
-}
-
 function clamp() {
   const max = total - (mode.value === 'double' ? Math.min(2, total) : 1)
   idx.value = Math.min(Math.max(0, idx.value), Math.max(0, max))
   if (mode.value === 'double' && total === 1) idx.value = 0
-}
-
-function resetZoom() {
-  scale.value = 1
-  tx.value = 0
-  ty.value = 0
-  webtoonScale.value = 1
 }
 
 // ---- 导航(两种模式统一出口) ----
@@ -303,11 +283,6 @@ function setMode(target: 'single' | 'double') {
   emitProgress()
   lib.setPageMode(props.comic.id, mode.value)
 }
-function setDir(target: 'ltr' | 'rtl') {
-  if (dir.value === target) return
-  dir.value = target
-  lib.setPageDir(props.comic.id, dir.value)
-}
 function toggleReadMode() {
   const nextMode = readMode.value === 'webtoon' ? 'page' : 'webtoon'
   readMode.value = nextMode
@@ -358,85 +333,6 @@ function onImgError(i: number) {
   failedPages.add(i)
   loadedPages.delete(i)
   if (pendingAnchor === i) pendingAnchor = null
-}
-function onDown(e: PointerEvent) {
-  if (pinchActive) return // 双指缩放进行中, 忽略单指拖动
-  start.x = e.clientX
-  start.y = e.clientY
-  start.tx = tx.value
-  start.ty = ty.value
-  start.type = e.pointerType
-  if (scale.value > 1) {
-    dragging.value = true
-    ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
-  }
-}
-function onMove(e: PointerEvent) {
-  if (!dragging.value || pinchActive) return
-  tx.value = start.tx + e.clientX - start.x
-  ty.value = start.ty + e.clientY - start.y
-}
-function onUp(e?: PointerEvent) {
-  if (dragging.value) {
-    dragging.value = false
-    return
-  }
-  if (!e) return
-  // 仅触屏/笔设备允许横向滑动翻页; 鼠标拖拽一律不触发, 避免桌面端误触翻页
-  if (start.type !== 'touch' && start.type !== 'pen') return
-  // 翻页模式滑动手势: 水平位移超阈值且明显大于垂直 -> 翻页(左滑下一页, 右滑上一页)
-  const dx = e.clientX - start.x
-  const dy = e.clientY - start.y
-  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-    if (dx < 0) next()
-    else prev()
-  }
-}
-// ---- 双指缩放 (触屏捏合) ----
-// 分页模式改 scale(transform); 滚动模式改列宽。滚动模式若每次 move 都重算高度模型会很贵,
-// 故 move 只更新视觉列宽(cheap), touchend 再按新列宽重排并把当前页钉回原位。
-let pinchDist = 0
-let pinchActive = false
-const clampScale = (v: number) => Math.min(4, Math.max(0.4, v))
-function pinchSpan(touches: TouchList) {
-  const a = touches[0]
-  const b = touches[1]
-  return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
-}
-function onTouchStart(e: TouchEvent) {
-  if (e.touches.length === 2) {
-    pinchDist = pinchSpan(e.touches)
-    pinchActive = true
-  }
-}
-function onTouchMove(e: TouchEvent) {
-  if (!pinchActive || e.touches.length !== 2 || !pinchDist) return
-  e.preventDefault()
-  const span = pinchSpan(e.touches)
-  if (!span) return
-  const factor = span / pinchDist
-  pinchDist = span
-  if (readMode.value === 'webtoon') {
-    webtoonScale.value = clampScale(webtoonScale.value * factor)
-  } else {
-    scale.value = clampScale(scale.value * factor)
-    if (scale.value === 1) {
-      tx.value = 0
-      ty.value = 0
-    }
-  }
-}
-function onTouchEnd(e: TouchEvent) {
-  if (!pinchActive || e.touches.length >= 2) return
-  pinchActive = false
-  pinchDist = 0
-  if (readMode.value === 'webtoon') {
-    const anchor = currentIndex.value
-    nextTick(() => {
-      syncColW()
-      nextTick(() => alignPageToTop(anchor, jumpGeneration))
-    })
-  }
 }
 
 function neighborPages() {
@@ -810,18 +706,6 @@ watch([visibleIdx, readMode], () => {
     nextTick(gcUrls)
   } else ensurePageModeSources()
 })
-watch(
-  [readMode, mode, dir, fit, scale, webtoonScale],
-  () =>
-    emit('ui-state', {
-      readMode: readMode.value,
-      pageMode: mode.value,
-      pageDir: dir.value,
-      fit: fit.value,
-      zoom: readMode.value === 'webtoon' ? webtoonScale.value : scale.value,
-    }),
-  { immediate: true },
-)
 // 锐化开关 / 参数变化 / 翻页 -> 翻页模式同步可见页; 滚动模式按当前视口重算(参数变更需清旧缓存)
 // 锐化参数/开关变化: 翻页按可见页同步; 滚动按当前窗口重建(旧参数缓存失效)
 watch(

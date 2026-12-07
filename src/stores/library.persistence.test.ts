@@ -1,7 +1,7 @@
 import Dexie from 'dexie'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readBrowserPage } from '../services/browserPageCache'
+import { readBrowserPage } from '../services/libraryPersistence'
 
 class FailingImage {
   onerror: ((event: Event) => void) | null = null

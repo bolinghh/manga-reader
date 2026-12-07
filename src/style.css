@@ -181,8 +181,7 @@ h1, h2, h3, h4 {
    ============================================================ */
 
 /* Card: rounded, hairline border, soft layered shadow */
-.card,
-.comic-panel {
+.card {
   position: relative;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -190,16 +189,6 @@ h1, h2, h3, h4 {
   box-shadow: var(--shadow-sm);
   transition: transform 0.18s var(--ease), box-shadow 0.18s var(--ease),
     border-color 0.18s ease, background 0.18s ease;
-}
-.card--lift,
-.comic-panel--lift:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
-}
-.card--flat,
-.comic-panel--flat {
-  box-shadow: none;
-  border-color: transparent;
 }
 
 /* Button: clean pill-ish, subtle, no hard offset shadow */
@@ -239,7 +228,6 @@ h1, h2, h3, h4 {
   outline-offset: 2px;
 }
 .btn--primary,
-.comic-btn--primary,
 .btn--accent,
 .comic-btn--accent {
   background: var(--accent);
@@ -248,7 +236,6 @@ h1, h2, h3, h4 {
   box-shadow: none;
 }
 .btn--primary:hover,
-.comic-btn--primary:hover,
 .btn--accent:hover,
 .comic-btn--accent:hover {
   background: var(--accent-soft);
@@ -275,8 +262,7 @@ h1, h2, h3, h4 {
 }
 
 /* Tag / filter chip — pill */
-.chip,
-.comic-chip {
+.chip {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -294,12 +280,10 @@ h1, h2, h3, h4 {
   transition: transform 0.16s var(--ease), background 0.2s ease, color 0.2s ease,
     border-color 0.2s ease;
 }
-.chip:hover,
-.comic-chip:hover {
+.chip:hover {
   background: var(--wash);
 }
-.chip--active,
-.comic-chip--active {
+.chip--active {
   background: var(--chip-active-bg);
   color: var(--chip-active-text);
   border-color: transparent;
@@ -334,17 +318,6 @@ h1, h2, h3, h4 {
   background: var(--surface-1);
   color: var(--text);
   box-shadow: var(--shadow-sm);
-}
-
-/* Dialog / speech box — plain rounded card (no tail) */
-.speech,
-.speech--left,
-.speech--bottom {
-  position: relative;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-md);
 }
 
 /* Grouped settings section (Apple "grouped table" look) */
@@ -646,8 +619,7 @@ h1, h2, h3, h4 {
 }
 
 /* Slider — Apple style */
-.range,
-.comic-range {
+.range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -657,8 +629,7 @@ h1, h2, h3, h4 {
   background: var(--wash);
   outline: none;
 }
-.range::-webkit-slider-thumb,
-.comic-range::-webkit-slider-thumb {
+.range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 20px;
@@ -670,12 +641,10 @@ h1, h2, h3, h4 {
   cursor: pointer;
   transition: transform 0.12s var(--ease);
 }
-.range::-webkit-slider-thumb:active,
-.comic-range::-webkit-slider-thumb:active {
+.range::-webkit-slider-thumb:active {
   transform: scale(1.12);
 }
-.range::-moz-range-thumb,
-.comic-range::-moz-range-thumb {
+.range::-moz-range-thumb {
   width: 20px;
   height: 20px;
   border-radius: 50%;
@@ -686,8 +655,7 @@ h1, h2, h3, h4 {
 }
 
 /* Toggle (iOS switch) */
-.toggle,
-.comic-toggle {
+.toggle {
   position: relative;
   width: 44px;
   height: 28px;
@@ -699,8 +667,7 @@ h1, h2, h3, h4 {
   flex-shrink: 0;
   transition: background 0.25s var(--ease);
 }
-.toggle::after,
-.comic-toggle::after {
+.toggle::after {
   content: '';
   position: absolute;
   top: 3px;
@@ -712,12 +679,10 @@ h1, h2, h3, h4 {
   box-shadow: var(--shadow-sm);
   transition: transform 0.25s var(--ease-spring);
 }
-.toggle.is-on,
-.comic-toggle.is-on {
+.toggle.is-on {
   background: var(--accent);
 }
-.toggle.is-on::after,
-.comic-toggle.is-on::after {
+.toggle.is-on::after {
   transform: translateX(18px);
 }
 
@@ -744,12 +709,6 @@ h1, h2, h3, h4 {
 ::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--text) 36%, transparent);
   background-clip: padding-box;
-}
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-.no-scrollbar {
-  scrollbar-width: none;
 }
 * { scrollbar-color: var(--surface-3) transparent; }
 input, textarea { caret-color: var(--accent); }
@@ -914,7 +873,6 @@ input, textarea { caret-color: var(--accent); }
   .reader-top-bar::before {
     display: none;
   }
-  .reader-bar-kicker,
   .reader-bar-format {
     display: none;
   }
@@ -1041,10 +999,8 @@ select:focus-visible,
 textarea:focus-visible,
 .comic-card:focus-visible,
 .card:focus-visible,
-.comic-panel:focus-visible,
 .chip:focus-visible,
 .seg-item:focus-visible,
-.series-header:focus-visible,
 .import-menu__item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

@@ -69,7 +69,7 @@ def get_engine(language, execution_provider="auto"):
         "Rec.lang_type": LangRec(name),
         "Cls.ocr_version": OCRVersion.PPOCRV4,
         "Cls.model_type": ModelType.MOBILE,
-        "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+        "EngineConfig.onnxruntime.intra_op_num_threads": ocr_providers.recommended_intra_threads(),
         "EngineConfig.onnxruntime.inter_op_num_threads": 1,
     }
     if gpu == "DmlExecutionProvider":
@@ -91,18 +91,35 @@ def get_engine(language, execution_provider="auto"):
     return engine
 
 
+class _RgbImage:
+    """Zero-copy wrapper carrying decoded RGB ndarray while preserving PIL `.size` interface."""
+    __slots__ = ("_rgb", "size", "width", "height")
+
+    def __init__(self, rgb):
+        self._rgb = rgb
+        self.height, self.width = rgb.shape[:2]
+        self.size = (self.width, self.height)
+
+    def __array__(self, dtype=None, copy=None):
+        return self._rgb if dtype is None else self._rgb.astype(dtype, copy=False)
+
+
 def decode_image(value):
-    from PIL import Image
+    import cv2
+    import numpy as np
     if not isinstance(value, str) or not value.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")):
         raise ValueError("Expected a local JPEG or PNG data URL")
     encoded = value.split(",", 1)[1]
     if len(encoded) > 18_000_000:
         raise ValueError("Image too large")
     raw = base64.b64decode(encoded, validate=True)
-    image = Image.open(io.BytesIO(raw))
-    if image.width * image.height > 4_500_000 or min(image.size) < 1:
+    arr = np.frombuffer(raw, dtype=np.uint8)
+    bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if bgr is None or bgr.ndim != 3 or bgr.shape[0] < 1 or bgr.shape[1] < 1:
+        raise ValueError("Invalid image data")
+    if bgr.shape[0] * bgr.shape[1] > 4_500_000:
         raise ValueError("Image dimensions exceed the OCR limit")
-    return image.convert("RGB")
+    return _RgbImage(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
 
 def recognize(body):
@@ -114,11 +131,12 @@ def recognize(body):
     if detector not in ("auto", "rapidocr", "ctd") or inpainter not in ("auto", "telea", "lama") or execution_provider not in ("auto", "gpu", "cpu"):
         raise ValueError("Invalid detector, inpainter, or executionProvider mode")
     image = decode_image(body.get("image"))
+    rgb = image._rgb if isinstance(image, _RgbImage) else image
     with ENGINE_LOCK:
-        result = run_ocr_with_preprocessing(get_engine(body["language"], execution_provider=execution_provider), image, detector=detector, execution_provider=execution_provider)
+        result = run_ocr_with_preprocessing(get_engine(body["language"], execution_provider=execution_provider), rgb, detector=detector, execution_provider=execution_provider)
     with STATUS_LOCK:
         MODEL_STATUS[LANGUAGES[body["language"]]] = {"state": "ready", "stage": "模型已就绪"}
-    return {"blocks": result_blocks(result, image, body["readingDirection"], body["language"], raw_mask=getattr(result, "raw_mask", None), inpainter=inpainter, execution_provider=execution_provider)}
+    return {"blocks": result_blocks(result, rgb, body["readingDirection"], body["language"], raw_mask=getattr(result, "raw_mask", None), inpainter=inpainter, execution_provider=execution_provider)}
 
 
 def allowed_origin(origin):

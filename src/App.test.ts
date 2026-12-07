@@ -1,3 +1,4 @@
+import { createPinia, setActivePinia } from 'pinia'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.vue'
@@ -23,8 +24,10 @@ const book = (id: string) => ({ id, title: id }) as Comic
 const pages = (id: string): ReaderFile[] => [{ kind: 'native-resource', sourceToken: id, name: '1.png', type: 'image/png', pageIndex: 0, url: id, thumbnailUrl: id }]
 let wrapper: VueWrapper
 beforeEach(async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   mocks.resolveFiles.mockReset(); mocks.close.mockReset().mockResolvedValue(undefined); mocks.alert.mockReset().mockResolvedValue(undefined)
-  wrapper = mount(App); await flushPromises()
+  wrapper = mount(App, { global: { plugins: [pinia] } }); await flushPromises()
 })
 afterEach(() => wrapper.unmount())
 const library = () => wrapper.findComponent({ name: 'LibraryView' })

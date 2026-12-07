@@ -83,3 +83,36 @@ export function durabilityFor(results: boolean[], sessionOnly = false): ImportRe
   if (!results.length || results.every(Boolean)) return 'permanent'
   return results.some(Boolean) ? 'session' : 'failed'
 }
+
+export const isImage = (n: string) => IMAGE_RE.test(n)
+export const SINGLE_RE = /\.pdf$/i
+
+export function classify(name: string): ComicFormat | 'image' | null {
+  if (SINGLE_RE.test(name)) return 'pdf'
+  if (isImage(name)) return 'image'
+  return null
+}
+
+export function mimeForImage(name: string) {
+  const ext = name.split('.').pop()?.toLowerCase()
+  return ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg'
+}
+
+export function byName<T extends { name: string }>(a: T, b: T): number {
+  return naturalCompare(a.name, b.name)
+}
+
+function normSrc(path: string) {
+  return path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+const containsPath = (parent: string, path: string) => path === parent || path.startsWith(`${parent}/`)
+
+export function sourceWasChanged(location: string, root: string, paths: readonly string[]) {
+  const source = normSrc(location), watched = normSrc(root)
+  if (!source || !watched || !containsPath(watched, source)) return false
+  if (!paths.length) return true
+  return paths.some(path => {
+    const changed = normSrc(path)
+    return !!changed && (containsPath(source, changed) || containsPath(changed, source))
+  })
+}

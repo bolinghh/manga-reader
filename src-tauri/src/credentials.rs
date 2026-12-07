@@ -57,3 +57,18 @@ pub fn delete_stored_credential(key: String) -> Result<(), String> {
         Err(_) => Err("删除系统凭据失败。".into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_allowed_credential_keys_only() {
+        for key in ALLOWED_KEYS {
+            assert!(validate_key(key).is_ok());
+        }
+        for bad in ["", "openai", "deepl\0", "../secret", "DEEPL"] {
+            assert!(validate_key(bad).is_err());
+        }
+    }
+}

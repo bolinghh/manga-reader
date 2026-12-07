@@ -91,11 +91,21 @@ export function loadDialogueFont() {
   }).catch(error => { fontReady = undefined; throw error })
 }
 
+const WORD_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'word' })
+
+function segmentParagraph(paragraph: string): string[][] {
+  const result: string[][] = []
+  for (const { segment } of WORD_SEGMENTER.segment(paragraph)) {
+    result.push([...segment])
+  }
+  return result
+}
+
 export function wrapDialogue(text: string, width: number, measure: (value: string) => number) {
   const lines: string[] = []
   for (const paragraph of text.replace(/\r/g, '').split('\n')) {
     let line = ''
-    for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(paragraph)) {
+    for (const { segment } of WORD_SEGMENTER.segment(paragraph)) {
       if (line && measure(line + segment) <= width) { line += segment; continue }
       if (line) { lines.push(line.trimEnd()); line = '' }
       for (const char of [...segment]) {
@@ -140,76 +150,61 @@ export function wrapDialogueVertical(text: string, maxColHeights: number | numbe
   return columns
 }
 
-function widestHorizontalInterval(poly: TranslationPoint[], y: number) {
-  const xs: number[] = []
+function widestSpanInterval(poly: TranslationPoint[], coord: number, horizontal: boolean) {
+  const vals: number[] = []
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[j]!, b = poly[i]!
-    if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
-      xs.push(a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y))
+    const p1 = poly[j]!, p2 = poly[i]!
+    const aC = horizontal ? p1.y : p1.x, bC = horizontal ? p2.y : p2.x
+    if ((aC <= coord && bC > coord) || (bC <= coord && aC > coord)) {
+      const aV = horizontal ? p1.x : p1.y, bV = horizontal ? p2.x : p2.y
+      vals.push(aV + (coord - aC) * (bV - aV) / (bC - aC))
     }
   }
-  if (xs.length < 2) return null
-  xs.sort((a, b) => a - b)
-  let best: { left: number; right: number } | null = null
-  for (let i = 0; i + 1 < xs.length; i += 2) {
-    const left = xs[i]!, right = xs[i + 1]!
-    if (!best || right - left > best.right - best.left) best = { left, right }
+  if (vals.length < 2) return null
+  vals.sort((a, b) => a - b)
+  let best: [number, number] | null = null
+  for (let i = 0; i + 1 < vals.length; i += 2) {
+    const lo = vals[i]!, hi = vals[i + 1]!
+    if (!best || hi - lo > best[1] - best[0]) best = [lo, hi]
   }
   return best
+}
+
+function clippedPolygonSpan(poly: TranslationPoint[], start: number, end: number, padding: number, horizontal: boolean) {
+  const s1 = widestSpanInterval(poly, start, horizontal)
+  const sm = widestSpanInterval(poly, (start + end) / 2, horizontal)
+  const s2 = widestSpanInterval(poly, end, horizontal)
+  if (!s1 || !sm || !s2) return null
+  const lo = Math.max(s1[0], sm[0], s2[0]) + padding
+  const hi = Math.min(s1[1], sm[1], s2[1]) - padding
+  return hi > lo ? [lo, hi, hi - lo] as const : null
 }
 
 export function polygonHorizontalSpan(poly: TranslationPoint[], yTop: number, yBottom: number, padding = 0) {
-  const top = widestHorizontalInterval(poly, yTop)
-  const mid = widestHorizontalInterval(poly, (yTop + yBottom) / 2)
-  const bot = widestHorizontalInterval(poly, yBottom)
-  if (!top || !mid || !bot) return null
-  const left = Math.max(top.left, mid.left, bot.left) + padding
-  const right = Math.min(top.right, mid.right, bot.right) - padding
-  return right > left ? { left, right, width: right - left } : null
-}
-
-function widestVerticalInterval(poly: TranslationPoint[], x: number) {
-  const ys: number[] = []
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[j]!, b = poly[i]!
-    if ((a.x <= x && b.x > x) || (b.x <= x && a.x > x)) {
-      ys.push(a.y + (x - a.x) * (b.y - a.y) / (b.x - a.x))
-    }
-  }
-  if (ys.length < 2) return null
-  ys.sort((a, b) => a - b)
-  let best: { top: number; bottom: number } | null = null
-  for (let i = 0; i + 1 < ys.length; i += 2) {
-    const top = ys[i]!, bottom = ys[i + 1]!
-    if (!best || bottom - top > best.bottom - best.top) best = { top, bottom }
-  }
-  return best
+  const span = clippedPolygonSpan(poly, yTop, yBottom, padding, true)
+  return span ? { left: span[0], right: span[1], width: span[2] } : null
 }
 
 export function polygonVerticalSpan(poly: TranslationPoint[], xLeft: number, xRight: number, padding = 0) {
-  const left = widestVerticalInterval(poly, xLeft)
-  const mid = widestVerticalInterval(poly, (xLeft + xRight) / 2)
-  const right = widestVerticalInterval(poly, xRight)
-  if (!left || !mid || !right) return null
-  const top = Math.max(left.top, mid.top, right.top) + padding
-  const bottom = Math.min(left.bottom, mid.bottom, right.bottom) - padding
-  return bottom > top ? { top, bottom, height: bottom - top } : null
+  const span = clippedPolygonSpan(poly, xLeft, xRight, padding, false)
+  return span ? { top: span[0], bottom: span[1], height: span[2] } : null
 }
 
-function wrapHorizontalToWidths(text: string, widths: number[], measure: (value: string) => number): string[] | null {
+function wrapHorizontalToWidths(paragraphs: string[][][], widths: number[], measure: (value: string) => number): string[] | null {
   const lines: string[] = []
   let lineIdx = 0
-  for (const paragraph of text.replace(/\r/g, '').split('\n')) {
+  for (const segments of paragraphs) {
     let line = ''
     let maxW = widths[lineIdx]
     if (maxW === undefined) return null
-    for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(paragraph)) {
-      if (line && measure(line + segment) <= maxW) { line += segment; continue }
+    for (const chars of segments) {
+      const seg = chars.join('')
+      if (line && measure(line + seg) <= maxW) { line += seg; continue }
       if (line) {
         lines.push(line.trimEnd()); line = ''; lineIdx++; maxW = widths[lineIdx]
         if (maxW === undefined) return null
       }
-      for (const char of [...segment]) {
+      for (const char of chars) {
         if (line && measure(line + char) > maxW) {
           lines.push(line.trimEnd()); line = ''; lineIdx++; maxW = widths[lineIdx]
           if (maxW === undefined) return null
@@ -230,6 +225,8 @@ function attemptContourLayout(
   polyPx: TranslationPoint[],
   centerPx: { x: number; y: number },
   text: string,
+  preSegmented: string[][][] | null,
+  measureCached: (value: string) => number,
   size: number,
   vertical: boolean,
   pageWidth: number,
@@ -238,8 +235,13 @@ function attemptContourLayout(
   fontWeight: 'normal' | 'bold' = 'normal',
   lineHeight = 1.25,
 ): { rect: TranslationRect; lines: string[]; slots: TypesettingSlot[] } | null {
-  const minX = Math.min(...polyPx.map(p => p.x)), maxX = Math.max(...polyPx.map(p => p.x))
-  const minY = Math.min(...polyPx.map(p => p.y)), maxY = Math.max(...polyPx.map(p => p.y))
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (const p of polyPx) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.y > maxY) maxY = p.y
+  }
 
   if (vertical) {
     const colAdvance = size * lineHeight
@@ -283,6 +285,7 @@ function attemptContourLayout(
   const leading = size * lineHeight
   const pad = Math.max(2, pageWidth * 0.0025)
   const maxLines = Math.min(24, Math.floor((maxY - minY) / leading))
+  const segs = preSegmented || text.replace(/\r/g, '').split('\n').map(segmentParagraph)
   for (let k = 1; k <= maxLines; k++) {
     const top0 = centerPx.y - (k * leading) / 2
     const spans: { left: number; right: number; width: number; y: number }[] = []
@@ -294,7 +297,7 @@ function attemptContourLayout(
       spans.push({ ...span, y: yTop + leading / 2 })
     }
     if (!valid) continue
-    const lines = wrapHorizontalToWidths(text, spans.map(s => s.width), v => ctx.measureText(v).width)
+    const lines = wrapHorizontalToWidths(segs, spans.map(s => s.width), measureCached)
     if (!lines || lines.length > k) continue
     const startRow = Math.floor((k - lines.length) / 2)
     const slots = lines.map((lineText, idx) => {
@@ -352,10 +355,10 @@ export function planTypesetting(
     const polyBoxH = polyPx ? Math.max(...polyPx.map(p => p.y)) - Math.min(...polyPx.map(p => p.y)) : h
     const polyBoxW = polyPx ? Math.max(...polyPx.map(p => p.x)) - Math.min(...polyPx.map(p => p.x)) : w
 
-    const minimum = width * .008
+    const minimum = Math.max(1, width * .008)
     const maximum = Math.max(minimum, Math.min(width * .045, (vertical ? polyBoxW : polyBoxH) / lineHeight))
 
-    const attemptRect = (size: number) => {
+    const attemptRect = (size: number, measureCached: (v: string) => number) => {
       if (vertical) {
         const colAdvance = size * lineHeight
         const charStep = size * 1.08
@@ -366,22 +369,38 @@ export function planTypesetting(
         return { size, lines: cols, rect, contourFitted: false as const }
       }
       ctx.font = resolveTypesettingFont(fontFamily, fontWeight, size)
-      const lines = wrapDialogue(text, w, value => ctx.measureText(value).width)
-      return lines.length * size * lineHeight <= h && lines.every(line => ctx.measureText(line).width <= w)
+      const lines = wrapDialogue(text, w, measureCached)
+      return lines.length * size * lineHeight <= h && lines.every(line => measureCached(line) <= w)
         ? { size, lines, rect, contourFitted: false as const }
         : null
     }
 
+    const preSegmented = vertical ? null : text.replace(/\r/g, '').split('\n').map(segmentParagraph)
+    const widthMemo = new Map<string, number>()
     const attempt = (size: number): { size: number; lines: string[]; rect: TranslationRect; slots?: TypesettingSlot[]; contourFitted: boolean } | null => {
+      const fontSpec = resolveTypesettingFont(fontFamily, fontWeight, size)
+      const measureCached = (value: string) => {
+        const key = `${fontSpec}\0${value}`
+        let cached = widthMemo.get(key)
+        if (cached === undefined) {
+          ctx.font = fontSpec
+          cached = ctx.measureText(value).width
+          widthMemo.set(key, cached)
+        }
+        return cached
+      }
       if (polyPx) {
-        const contourFit = attemptContourLayout(ctx, polyPx, centerPx, text, size, vertical, width, height, fontFamily, fontWeight, lineHeight)
+        const contourFit = attemptContourLayout(ctx, polyPx, centerPx, text, preSegmented, measureCached, size, vertical, width, height, fontFamily, fontWeight, lineHeight)
         if (contourFit) return { size, lines: contourFit.lines, rect: contourFit.rect, slots: contourFit.slots, contourFitted: true }
       }
-      return attemptRect(size)
+      return attemptRect(size, measureCached)
     }
 
-    let best = edit?.fontSize ? attempt(edit.fontSize * width) : null
-    if (!edit?.fontSize) {
+    const manualSize = typeof edit?.fontSize === 'number' && Number.isFinite(edit.fontSize) && edit.fontSize > 0
+      ? Math.max(1, Math.min(0.2, edit.fontSize) * width)
+      : undefined
+    let best = manualSize !== undefined ? attempt(manualSize) : null
+    if (manualSize === undefined) {
       let low = minimum, high = maximum
       for (let i = 0; i < 12; i++) {
         const size = (low + high) / 2, fitted = attempt(size)
@@ -424,10 +443,27 @@ function polygon(ctx: CanvasRenderingContext2D, points: TranslationPoint[], widt
   ctx.beginPath(); points.forEach((p, i) => i ? ctx.lineTo(p.x * width, p.y * height) : ctx.moveTo(p.x * width, p.y * height)); ctx.closePath()
 }
 
+const decodedPatchCache = new Map<string, HTMLImageElement>()
+const MAX_DECODED_PATCH_CACHE = 48
+
 function decodeImage(src: string) {
+  const hit = decodedPatchCache.get(src)
+  if (hit) {
+    decodedPatchCache.delete(src)
+    decodedPatchCache.set(src, hit)
+    return Promise.resolve(hit)
+  }
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image()
-    img.onload = () => resolve(img)
+    img.onload = () => {
+      decodedPatchCache.set(src, img)
+      while (decodedPatchCache.size > MAX_DECODED_PATCH_CACHE) {
+        const oldest = decodedPatchCache.keys().next().value
+        if (oldest) decodedPatchCache.delete(oldest)
+        else break
+      }
+      resolve(img)
+    }
     img.onerror = () => reject(new Error('patch decode failed'))
     img.src = src
   })
@@ -440,10 +476,15 @@ export async function renderTypesetting(
   blocks: TranslationBlock[],
   edits: Record<string, TypesettingEdit> = {},
   options: TypesettingOptions = {},
+  targetCanvas?: HTMLCanvasElement,
 ) {
   await loadDialogueFont()
-  const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height
-  const ctx = canvas.getContext('2d')!, { plans, issues } = planTypesetting(ctx, width, height, blocks, edits, options)
+  const canvas = targetCanvas || document.createElement('canvas')
+  if (canvas.width !== width) canvas.width = width
+  if (canvas.height !== height) canvas.height = height
+  const ctx = canvas.getContext('2d')!
+  ctx.clearRect(0, 0, width, height)
+  const { plans, issues } = planTypesetting(ctx, width, height, blocks, edits, options)
 
   const patches = new Map<string, HTMLImageElement>()
   await Promise.all(plans.map(async plan => {

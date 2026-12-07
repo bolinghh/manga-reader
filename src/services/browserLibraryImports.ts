@@ -1,11 +1,9 @@
 import type { Ref } from 'vue'
 import type { Comic, ComicFormat, ImportResult } from '../types'
-import { groupInputBooks, makeContentSignature, makeSourceKey, naturalCompare, emptyResult, durabilityFor } from '../utils/library'
-import { isImage, SINGLE_RE, classify } from '../utils/libraryFormats'
-import { isArchive, archiveSupported } from './archive'
-import { safePut, persistArchive, persistBlobs } from './libraryPersistence'
+import { groupInputBooks, makeContentSignature, makeSourceKey, naturalCompare, emptyResult, durabilityFor, isImage, SINGLE_RE, classify } from '../utils/library'
+import { isArchive, archiveSupported } from './archiveCore'
+import { safePut, persistArchive, persistBlobs, restorableIds, sessionDelete, sessionSet } from './libraryPersistence'
 import { archiveDetails, makeCoverFor } from './libraryCovers'
-import { restorableIds, session, sessionSet } from './librarySessionCache'
 
 type NewComic = Omit<Comic, 'id' | 'addedAt' | 'lastReadAt' | 'lastPosition' | 'tags'> & { tags?: string[] }
 export function createBrowserLibraryImports(comics: Ref<Comic[]>, addComic: (meta: NewComic) => Promise<Comic>) {
@@ -54,7 +52,7 @@ export function createBrowserLibraryImports(comics: Ref<Comic[]>, addComic: (met
     if (persisted) restorableIds.add(comic.id)
     else restorableIds.delete(comic.id)
     if (archive) {
-      session.delete(comic.id)
+      sessionDelete(comic.id)
       comic.source.archive = persisted ? undefined : archive
     } else sessionSet(comic.id, files)
     // A live session is readable even if storage is full; load() rechecks actual cache availability.

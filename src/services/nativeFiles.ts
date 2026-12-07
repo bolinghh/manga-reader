@@ -1,4 +1,4 @@
-import { isTauri } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { basename, dirname, join } from '@tauri-apps/api/path'
 import { open } from '@tauri-apps/plugin-dialog'
 import { readDir, readFile, stat } from '@tauri-apps/plugin-fs'
@@ -56,6 +56,9 @@ async function walk(rootPath: string, currentPath: string, out: string[]) {
 }
 
 export async function scanNativeDirectory(rootPath: string): Promise<NativeBookCandidate[]> {
+  if (isTauri()) {
+    return invoke<NativeBookCandidate[]>('scan_library_directory', { rootPath })
+  }
   const paths: string[] = []
   await walk(rootPath, rootPath, paths)
   const imageGroups = new Map<string, string[]>()

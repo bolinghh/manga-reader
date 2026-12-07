@@ -1,45 +1,13 @@
 """Optional Comic Text Detector (CTD) ONNX inference and local stroke mask refiner."""
 from types import SimpleNamespace
-import threading
 import cv2
 import numpy as np
 import pyclipper
-from shapely.geometry import Polygon
-import ocr_models
 import ocr_providers
 
-_CTD_LOCK = threading.Lock()
-_CTD_SESSION = None
-_CTD_PATH = None
-_CTD_MODE = None
-
-
-def unload_ctd_session():
-    global _CTD_SESSION, _CTD_PATH, _CTD_MODE
-    with _CTD_LOCK:
-        _CTD_SESSION = None
-        _CTD_PATH = None
-        _CTD_MODE = None
-
-
-ocr_models.register_unload_callback("ctd", unload_ctd_session)
-
-
-def get_ctd_session(execution_provider="auto"):
-    global _CTD_SESSION, _CTD_PATH, _CTD_MODE
-    if not ocr_models.is_pack_installed("ctd"):
-        return None
-    target = str(ocr_models.pack_path("ctd"))
-    mode = execution_provider if execution_provider in ("auto", "gpu", "cpu") else "auto"
-    with _CTD_LOCK:
-        if _CTD_SESSION is not None and _CTD_PATH == target and _CTD_MODE == mode:
-            return _CTD_SESSION
-        if not ocr_models.verify_pack_sha256("ctd"):
-            return None
-        _CTD_SESSION, _ = ocr_providers.create_ort_session(target, mode=mode, intra_threads=2, inter_threads=1)
-        _CTD_PATH = target
-        _CTD_MODE = mode
-        return _CTD_SESSION
+_CTD_CACHE = ocr_providers.PackSessionCache("ctd")
+unload_ctd_session = _CTD_CACHE.unload
+get_ctd_session = _CTD_CACHE.get
 
 
 def letterbox_rgb(rgb, input_size=1024):
@@ -87,10 +55,12 @@ def _box_score_fast(prob_map, contour):
 
 
 def _unclip_polygon(points, unclip_ratio=1.5):
-    poly = Polygon(points)
-    if poly.area <= 0 or poly.length <= 0:
+    pts = np.asarray(points, dtype=np.float32)
+    area = float(cv2.contourArea(pts))
+    length = float(cv2.arcLength(pts, True))
+    if area <= 0 or length <= 0:
         return None
-    distance = poly.area * unclip_ratio / poly.length
+    distance = area * unclip_ratio / length
     offset = pyclipper.PyclipperOffset()
     offset.AddPath([(float(p[0]), float(p[1])) for p in points], pyclipper.JT_ROUND, pyclipper.ET_CLOSEDPOLYGON)
     expanded = offset.Execute(distance)
@@ -251,43 +221,30 @@ def _minxor_thresh(threshed, mask, dilate=False):
     return (neg, neg_xor) if neg_xor < pos_xor else (threshed, pos_xor)
 
 
-def refine_ctd_mask(rgb, raw_mask, polygons, clip_mask=None):
-    """Refine CTD segmentation raw_mask on the local ROI around polygons via histogram + Otsu XOR fusion."""
-    page_h, page_w = rgb.shape[:2]
-    if raw_mask is None or raw_mask.shape[:2] != (page_h, page_w):
-        return np.zeros((page_h, page_w), dtype=np.uint8)
-
-    poly_mask = np.zeros((page_h, page_w), dtype=np.uint8)
-    for points in polygons:
+def _refine_ctd_roi(rgb_roi, pred_raw_roi, polys_roi, clip_roi=None):
+    roi_h, roi_w = rgb_roi.shape[:2]
+    poly_mask = np.zeros((roi_h, roi_w), dtype=np.uint8)
+    for points in polys_roi:
         cv2.fillPoly(poly_mask, [np.asarray(points, dtype=np.int32)], 1)
-    if clip_mask is not None:
-        poly_mask = (poly_mask & (clip_mask > 0)).astype(np.uint8)
+    if clip_roi is not None:
+        poly_mask = (poly_mask & (clip_roi > 0)).astype(np.uint8)
+    if not np.any(poly_mask):
+        return None
 
-    ys, xs = np.where(poly_mask > 0)
-    if not len(xs):
-        return np.zeros((page_h, page_w), dtype=np.uint8)
-
-    rx1 = max(0, int(xs.min()) - 24)
-    ry1 = max(0, int(ys.min()) - 24)
-    rx2 = min(page_w, int(xs.max()) + 25)
-    ry2 = min(page_h, int(ys.max()) + 25)
-
-    roi_rgb = np.ascontiguousarray(rgb[ry1:ry2, rx1:rx2])
-    pred_roi = np.ascontiguousarray(raw_mask[ry1:ry2, rx1:rx2])
-    poly_support = cv2.dilate(poly_mask[ry1:ry2, rx1:rx2], np.ones((9, 9), dtype=np.uint8))
-    if clip_mask is not None:
-        poly_support = (poly_support & (clip_mask[ry1:ry2, rx1:rx2] > 0)).astype(np.uint8)
-    pred_roi = pred_roi * poly_support
+    poly_support = cv2.dilate(poly_mask, np.ones((9, 9), dtype=np.uint8))
+    if clip_roi is not None:
+        poly_support = (poly_support & (clip_roi > 0)).astype(np.uint8)
+    pred_roi = pred_raw_roi * poly_support
     if not np.any(pred_roi > 30):
-        return np.zeros((page_h, page_w), dtype=np.uint8)
+        return None
 
-    gray = cv2.cvtColor(roi_rgb, cv2.COLOR_RGB2GRAY)
+    gray = cv2.cvtColor(rgb_roi, cv2.COLOR_RGB2GRAY)
     eroded = cv2.erode(pred_roi, np.ones((3, 3), dtype=np.uint8), iterations=1)
     fg_samples = gray[eroded > 127]
     if not len(fg_samples):
         fg_samples = gray[pred_roi > 60]
     if not len(fg_samples):
-        return np.zeros((page_h, page_w), dtype=np.uint8)
+        return None
 
     mask_list = []
     bins, edges = np.histogram(fg_samples, bins=64, range=(0, 256))
@@ -302,7 +259,7 @@ def refine_ctd_mask(rgb, raw_mask, polygons, clip_mask=None):
 
     best_otsu = None
     for ch in range(3):
-        _, threshed = cv2.threshold(roi_rgb[..., ch], 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        _, threshed = cv2.threshold(rgb_roi[..., ch], 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
         threshed, xor_sum = _minxor_thresh(threshed, pred_roi, dilate=False)
         if best_otsu is None or xor_sum < best_otsu[1]:
             best_otsu = (threshed, xor_sum)
@@ -314,30 +271,86 @@ def refine_ctd_mask(rgb, raw_mask, polygons, clip_mask=None):
     _, pred_bin = cv2.threshold(pred_eroded, 60, 255, cv2.THRESH_BINARY)
 
     mask_merged = np.zeros_like(pred_bin)
+    pred_fg = pred_bin > 0
     for cand, _ in mask_list:
         num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(cand, 8)
-        for cid in range(1, num_labels):
-            x, y, w, h, _ = stats[cid]
-            if w * h < 3:
-                continue
-            loc_labels = labels[y:y + h, x:x + w]
-            tmp = np.where(loc_labels == cid, np.uint8(255), mask_merged[y:y + h, x:x + w])
-            if int(cv2.bitwise_xor(tmp, pred_bin[y:y + h, x:x + w]).sum()) < int(cv2.bitwise_xor(mask_merged[y:y + h, x:x + w], pred_bin[y:y + h, x:x + w]).sum()):
-                mask_merged[y:y + h, x:x + w] = tmp
+        if num_labels <= 1:
+            continue
+        flat_labels = labels.ravel()
+        unset = (mask_merged == 0).ravel()
+        valid = unset & (flat_labels > 0)
+        if not np.any(valid):
+            continue
+        v_labels = flat_labels[valid]
+        v_pred = pred_fg.ravel()[valid]
+        fg_hits = np.bincount(v_labels, weights=v_pred, minlength=num_labels)
+        total_unset = np.bincount(v_labels, minlength=num_labels)
+        areas = stats[:, cv2.CC_STAT_AREA]
+        keep_ids = np.flatnonzero((areas >= 3) & (2.0 * fg_hits > total_unset))
+        keep_ids = keep_ids[keep_ids > 0]
+        if len(keep_ids):
+            mask_merged[np.isin(labels, keep_ids)] = 255
 
     inv_num, inv_labels, inv_stats, _ = cv2.connectedComponentsWithStats(255 - mask_merged, 8)
     if inv_num > 1:
         sorted_areas = np.sort(inv_stats[:, cv2.CC_STAT_AREA])
         area_thresh = sorted_areas[-2] if len(sorted_areas) > 1 else sorted_areas[-1]
-        for cid in range(inv_num):
-            x, y, w, h, area = inv_stats[cid]
-            if area < area_thresh:
-                loc_labels = inv_labels[y:y + h, x:x + w]
-                tmp = np.where(loc_labels == cid, np.uint8(255), mask_merged[y:y + h, x:x + w])
-                if int(cv2.bitwise_xor(tmp, pred_bin[y:y + h, x:x + w]).sum()) < int(cv2.bitwise_xor(mask_merged[y:y + h, x:x + w], pred_bin[y:y + h, x:x + w]).sum()):
-                    mask_merged[y:y + h, x:x + w] = tmp
+        flat_inv = inv_labels.ravel()
+        unset = (mask_merged == 0).ravel()
+        v_labels = flat_inv[unset]
+        v_pred = pred_fg.ravel()[unset]
+        fg_hits = np.bincount(v_labels, weights=v_pred, minlength=inv_num)
+        total_unset = np.bincount(v_labels, minlength=inv_num)
+        areas = inv_stats[:, cv2.CC_STAT_AREA]
+        keep_ids = np.flatnonzero((areas < area_thresh) & (2.0 * fg_hits > total_unset))
+        if len(keep_ids):
+            mask_merged[np.isin(inv_labels, keep_ids)] = 255
 
-    mask_merged = ((mask_merged > 127) & (poly_support > 0)).astype(np.uint8)
+    return ((mask_merged > 127) & (poly_support > 0)).astype(np.uint8)
+
+
+def refine_ctd_mask(rgb, raw_mask, polygons, clip_mask=None):
+    """Refine CTD segmentation raw_mask on tight clustered ROIs around polygons."""
+    page_h, page_w = rgb.shape[:2]
+    if raw_mask is None or raw_mask.shape[:2] != (page_h, page_w) or not polygons:
+        return np.zeros((page_h, page_w), dtype=np.uint8)
+
+    # Cluster nearby polygon bounding boxes so scattered boxes never force full-page ROI processing.
+    clusters = []
+    for points in polygons:
+        pts = np.asarray(points, dtype=np.float32)
+        if pts.ndim != 2 or pts.shape[0] < 3:
+            continue
+        x1 = max(0, int(np.floor(pts[:, 0].min())) - 24)
+        y1 = max(0, int(np.floor(pts[:, 1].min())) - 24)
+        x2 = min(page_w, int(np.ceil(pts[:, 0].max())) + 25)
+        y2 = min(page_h, int(np.ceil(pts[:, 1].max())) + 25)
+        if x2 <= x1 or y2 <= y1:
+            continue
+        merged = False
+        for cluster in clusters:
+            cx1, cy1, cx2, cy2, c_polys = cluster
+            if x1 <= cx2 and x2 >= cx1 and y1 <= cy2 and y2 >= cy1:
+                cluster[0] = min(cx1, x1)
+                cluster[1] = min(cy1, y1)
+                cluster[2] = max(cx2, x2)
+                cluster[3] = max(cy2, y2)
+                c_polys.append(pts)
+                merged = True
+                break
+        if not merged:
+            clusters.append([x1, y1, x2, y2, [pts]])
+
     full_mask = np.zeros((page_h, page_w), dtype=np.uint8)
-    full_mask[ry1:ry2, rx1:rx2] = mask_merged
+    for rx1, ry1, rx2, ry2, c_polys in clusters:
+        local_polys = [pts - np.array([rx1, ry1], dtype=np.float32) for pts in c_polys]
+        clip_roi = clip_mask[ry1:ry2, rx1:rx2] if clip_mask is not None else None
+        refined = _refine_ctd_roi(
+            np.ascontiguousarray(rgb[ry1:ry2, rx1:rx2]),
+            np.ascontiguousarray(raw_mask[ry1:ry2, rx1:rx2]),
+            local_polys,
+            clip_roi=clip_roi,
+        )
+        if refined is not None:
+            full_mask[ry1:ry2, rx1:rx2] |= refined
     return full_mask

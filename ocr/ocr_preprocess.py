@@ -60,6 +60,8 @@ def _to_result(detections):
 
 
 def _compute_tiles(length, tile_size, overlap):
+    if length <= 0:
+        return []
     if length <= tile_size:
         return [(0, length)]
     step = max(1, tile_size - overlap)
@@ -99,82 +101,78 @@ def _strip_ranges(h, w):
     return False, _compute_tiles(w, tile_w, overlap)
 
 
-def slice_and_recognize(engine, rgb):
-    """Slice extreme-aspect-ratio webtoon/horizontal strips into overlapping tiles and merge detections."""
-    h, w = rgb.shape[:2]
-    vertical, ranges = _strip_ranges(h, w)
+def _collect_tile_detections(res, start, end, vertical, h, w, detections):
+    if not _has_detections(res):
+        return
+    for pts, txt, score in zip(res.boxes, res.txts, res.scores):
+        if not str(txt).strip():
+            continue
+        arr = np.asarray(pts, dtype=np.float32).copy()
+        if arr.ndim != 2 or arr.shape[0] < 3 or arr.shape[1] != 2:
+            continue
+        if vertical:
+            arr[:, 1] += start
+            margins = []
+            if start > 0:
+                margins.append(float(np.min(arr[:, 1]) - start))
+            if end < h:
+                margins.append(float(end - np.max(arr[:, 1])))
+        else:
+            arr[:, 0] += start
+            margins = []
+            if start > 0:
+                margins.append(float(np.min(arr[:, 0]) - start))
+            if end < w:
+                margins.append(float(end - np.max(arr[:, 0])))
+        arr[:, 0] = np.clip(arr[:, 0], 0.0, float(w))
+        arr[:, 1] = np.clip(arr[:, 1], 0.0, float(h))
+        bw = float(np.max(arr[:, 0]) - np.min(arr[:, 0]))
+        bh = float(np.max(arr[:, 1]) - np.min(arr[:, 1]))
+        if bw < 1.0 or bh < 1.0:
+            continue
+        edge_margin = min(margins) if margins else 1e9
+        detections.append((arr, str(txt), float(score), edge_margin))
 
+
+def _slice_and_recognize_impl(engine, rgb, ctd_session=None):
+    h, w = rgb.shape[:2]
+    if h < 1 or w < 1:
+        res = _to_result([])
+        if ctd_session is not None:
+            res.raw_mask = np.zeros((max(0, h), max(0, w)), dtype=np.uint8)
+            res.detector = "ctd"
+        return res
+    vertical, ranges = _strip_ranges(h, w)
+    full_mask = np.zeros((h, w), dtype=np.uint8) if ctd_session is not None else None
     detections = []
+
     for start, end in ranges:
         tile = np.ascontiguousarray(rgb[start:end, :] if vertical else rgb[:, start:end])
-        res = _call_engine(engine, tile)
-        if not _has_detections(res):
-            continue
-        for pts, txt, score in zip(res.boxes, res.txts, res.scores):
-            if not str(txt).strip():
-                continue
-            arr = np.asarray(pts, dtype=np.float32).copy()
-            if vertical:
-                arr[:, 1] += start
-                margins = []
-                if start > 0:
-                    margins.append(float(np.min(arr[:, 1]) - start))
-                if end < h:
-                    margins.append(float(end - np.max(arr[:, 1])))
-            else:
-                arr[:, 0] += start
-                margins = []
-                if start > 0:
-                    margins.append(float(np.min(arr[:, 0]) - start))
-                if end < w:
-                    margins.append(float(end - np.max(arr[:, 0])))
-            edge_margin = min(margins) if margins else 1e9
-            detections.append((arr, str(txt), float(score), edge_margin))
+        if ctd_session is not None:
+            res, tile_mask = ocr_ctd.recognize_with_ctd(engine, tile, session=ctd_session)
+            if tile_mask is not None:
+                if vertical:
+                    full_mask[start:end, :] = np.maximum(full_mask[start:end, :], tile_mask)
+                else:
+                    full_mask[:, start:end] = np.maximum(full_mask[:, start:end], tile_mask)
+        else:
+            res = _call_engine(engine, tile)
+        _collect_tile_detections(res, start, end, vertical, h, w, detections)
 
-    return _to_result(dedupe_detections(detections))
+    result = _to_result(dedupe_detections(detections))
+    if ctd_session is not None:
+        result.raw_mask = full_mask
+        result.detector = "ctd"
+    return result
+
+
+def slice_and_recognize(engine, rgb):
+    """Slice extreme-aspect-ratio webtoon/horizontal strips into overlapping tiles and merge detections."""
+    return _slice_and_recognize_impl(engine, rgb, ctd_session=None)
 
 
 def _slice_and_recognize_ctd(engine, rgb, session):
-    h, w = rgb.shape[:2]
-    vertical, ranges = _strip_ranges(h, w)
-    full_mask = np.zeros((h, w), dtype=np.uint8)
-    detections = []
-
-    for start, end in ranges:
-        tile = np.ascontiguousarray(rgb[start:end, :] if vertical else rgb[:, start:end])
-        res, tile_mask = ocr_ctd.recognize_with_ctd(engine, tile, session=session)
-        if tile_mask is not None:
-            if vertical:
-                full_mask[start:end, :] = np.maximum(full_mask[start:end, :], tile_mask)
-            else:
-                full_mask[:, start:end] = np.maximum(full_mask[:, start:end], tile_mask)
-        if not _has_detections(res):
-            continue
-        for pts, txt, score in zip(res.boxes, res.txts, res.scores):
-            if not str(txt).strip():
-                continue
-            arr = np.asarray(pts, dtype=np.float32).copy()
-            if vertical:
-                arr[:, 1] += start
-                margins = []
-                if start > 0:
-                    margins.append(float(np.min(arr[:, 1]) - start))
-                if end < h:
-                    margins.append(float(end - np.max(arr[:, 1])))
-            else:
-                arr[:, 0] += start
-                margins = []
-                if start > 0:
-                    margins.append(float(np.min(arr[:, 0]) - start))
-                if end < w:
-                    margins.append(float(end - np.max(arr[:, 0])))
-            edge_margin = min(margins) if margins else 1e9
-            detections.append((arr, str(txt), float(score), edge_margin))
-
-    result = _to_result(dedupe_detections(detections))
-    result.raw_mask = full_mask
-    result.detector = "ctd"
-    return result
+    return _slice_and_recognize_impl(engine, rgb, ctd_session=session)
 
 
 def pad_small_image(rgb, min_side=400):

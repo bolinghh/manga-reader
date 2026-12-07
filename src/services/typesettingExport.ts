@@ -13,7 +13,7 @@ import { ZipStream } from './zipStream'
 import { confirmDialog } from '../composables/useDialog'
 const MAX_MEMORY=192*1024*1024
 interface Issue { page:number; blockId?:string; reason:string }
-interface Page {record?:TranslationRecord;edits:Record<string,TypesettingEdit>}
+interface Page {record?:TranslationRecord;edits:Record<string,TypesettingEdit>;canvas?:HTMLCanvasElement}
 function canvasPNG(canvas:HTMLCanvasElement){return new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('页面编码失败，请缩小页面后重试。')),'image/png'))}
 function download(blob:Blob,name:string){const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 async function destination(comic:Comic,files:ReaderFile[],kind:'png'|'cbz',name:string,signal:AbortSignal){
@@ -45,7 +45,8 @@ async function destination(comic:Comic,files:ReaderFile[],kind:'png'|'cbz',name:
 /** Owns an independent source session. No translation-provider calls are made by export. */
 export async function exportTypesetComic(comic:Comic,files:ReaderFile[],config:TranslationConfig,kind:'png'|'cbz',pageIndex:number,signal:AbortSignal,status:(value:string)=>void,defaultFontFamily='default'){
   const source=backgroundPageSource(comic,files),indices=kind==='png'?[pageIndex]:Array.from({length:comic.totalPages||files.length},(_,i)=>i)
-  const pages=new Map<number,Page>(),issues:Issue[]=[]
+  const pages=new Map<number,Page>(),issues:Issue[]=[],retainCanvas=kind==='png'||indices.length<=4
+  const releaseCached=()=>{for(const p of pages.values())if(p.canvas){p.canvas.width=0;p.canvas.height=0;p.canvas=undefined}}
   const glossaryHash=glossaryFingerprint(await getEffectiveGlossary(comic).catch(()=>[]))
   let sink:Awaited<ReturnType<typeof destination>>=null
   try{
@@ -65,8 +66,8 @@ export async function exportTypesetComic(comic:Comic,files:ReaderFile[],config:T
         const planned=planTypesetting(canvas.getContext('2d')!,canvas.width,canvas.height,record.blocks,edits,{targetLanguage:config.targetLanguage,defaultFontFamily})
         issues.push(...planned.issues.map(issue=>({page:index+1,...issue})))
         if(!record.complete)issues.push({page:index+1,reason:'本页翻译尚未完成'})
-        pages.set(index,{record,edits})
-      }finally{canvas.width=0;canvas.height=0}
+        pages.set(index,{record,edits,canvas:retainCanvas?canvas:undefined})
+      }finally{if(!retainCanvas||pages.get(index)?.canvas!==canvas){canvas.width=0;canvas.height=0}}
     }
     throwIfAborted(signal)
     const unprocessed=new Set(issues.map(issue=>issue.page)).size
@@ -76,9 +77,10 @@ export async function exportTypesetComic(comic:Comic,files:ReaderFile[],config:T
     sink=await destination(comic,files,kind,name,signal);if(!sink){status('已取消导出。');return}
     for(const index of indices){
       throwIfAborted(signal);status(`导出：第 ${index+1} / ${comic.totalPages||files.length} 页`)
-      const canvas=await source.render(index,signal)
+      const page=pages.get(index)!
+      const canvas=page.canvas??await source.render(index,signal)
+      page.canvas=undefined
       try{
-        const page=pages.get(index)!
         if(page.record?.blocks.length){const result=await renderTypesetting(canvas.width,canvas.height,page.record.blocks,page.edits,{targetLanguage:config.targetLanguage,defaultFontFamily});try{throwIfAborted(signal);canvas.getContext('2d')!.drawImage(result.canvas,0,0)}finally{result.canvas.width=0;result.canvas.height=0}}
         const blob=await canvasPNG(canvas);if(blob.size>128*1024*1024)throw new Error('单页导出超过 128MB，请使用较小的原图。')
         await sink.add(`${String(index+1).padStart(5,'0')}.png`,new Uint8Array(await blob.arrayBuffer()))
@@ -90,5 +92,5 @@ export async function exportTypesetComic(comic:Comic,files:ReaderFile[],config:T
     status(`已导出 ${indices.length} 页，${unprocessed} 页保留未处理区域。${kind==='cbz'?'清单包含在 CBZ 的 unprocessed.json 中。':'未处理清单另存为 PNG 同名 JSON。'}`)
     return report
   }catch(cause){await sink?.abort().catch(()=>{});throw cause}
-  finally{await source.close()}
+  finally{releaseCached();await source.close()}
 }
